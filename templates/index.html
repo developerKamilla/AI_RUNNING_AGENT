@@ -1,0 +1,880 @@
+
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <title>Route AI — построение маршрутов</title>
+
+    <script src="https://api-maps.yandex.ru/v3/?apikey={{ YANDEX_MAPS_API_KEY }}&lang=ru_RU"></script>
+
+    <style>
+        * {
+            box-sizing: border-box;
+        }
+
+        body {
+            margin: 0;
+            font-family: Arial, sans-serif;
+            background: #10131a;
+            color: #f1f3f8;
+        }
+
+        .container {
+            max-width: 1400px;
+            margin: auto;
+            padding: 24px;
+        }
+
+        h1 {
+            margin: 0 0 8px;
+            font-size: 30px;
+        }
+
+        .subtitle {
+            color: #9da6b8;
+            margin-bottom: 24px;
+        }
+
+        .panel {
+            background: #1b202b;
+            border: 1px solid #303747;
+            border-radius: 12px;
+            padding: 20px;
+            margin-bottom: 18px;
+        }
+
+        .controls {
+            display: flex;
+            gap: 10px;
+            flex-wrap: wrap;
+        }
+
+        input[type="text"] {
+            flex: 1;
+            min-width: 220px;
+            padding: 13px;
+            border-radius: 8px;
+            border: 1px solid #414b5e;
+            background: #111620;
+            color: white;
+            font-size: 15px;
+        }
+
+        input[type="file"] {
+            display: block;
+            margin-top: 12px;
+            color: #c8d0df;
+        }
+
+        button {
+            padding: 12px 20px;
+            border: none;
+            border-radius: 8px;
+            background: #4778e8;
+            color: white;
+            font-size: 14px;
+            font-weight: bold;
+            cursor: pointer;
+        }
+
+        button:hover {
+            background: #3566d6;
+        }
+
+        button:disabled {
+            background: #424b5c;
+            cursor: not-allowed;
+        }
+
+        .secondary {
+            background: #343e50;
+        }
+
+        #map {
+            width: 100%;
+            height: 600px;
+            border-radius: 12px;
+            overflow: hidden;
+        }
+
+        #status {
+            margin-top: 14px;
+            padding: 12px;
+            border-radius: 8px;
+            background: #111620;
+            color: #aebbd0;
+            line-height: 1.5;
+            white-space: pre-wrap;
+        }
+
+        .legend {
+            display: flex;
+            gap: 20px;
+            flex-wrap: wrap;
+            margin-top: 14px;
+            color: #c5ccda;
+            font-size: 14px;
+        }
+
+        .legend-item {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .legend-line {
+            width: 25px;
+            height: 4px;
+            border-radius: 4px;
+        }
+
+        .blue {
+            background: #3489ff;
+        }
+
+        .red {
+            background: #ff4545;
+        }
+
+        .green {
+            background: #28c76f;
+        }
+
+        .hint {
+            color: #9da6b8;
+            font-size: 13px;
+            margin-top: 10px;
+        }
+
+        .file-label {
+            display: block;
+            margin-top: 18px;
+            font-weight: bold;
+        }
+
+        @media (max-width: 700px) {
+            .container {
+                padding: 12px;
+            }
+
+            #map {
+                height: 450px;
+            }
+
+            h1 {
+                font-size: 24px;
+            }
+        }
+    </style>
+</head>
+
+<body>
+
+<div class="container">
+
+    <h1>Route AI</h1>
+
+    <div class="subtitle">
+        Создание прогулочных маршрутов по контуру изображения
+    </div>
+
+    <div class="panel">
+
+        <h3>1. Выберите место</h3>
+
+        <div class="controls">
+
+            <input
+                type="text"
+                id="addressInput"
+                placeholder="Введите город или адрес..."
+                autocomplete="off"
+            >
+
+            <button
+                type="button"
+                id="searchButton"
+                onclick="searchAddress()"
+            >
+                Найти место
+            </button>
+
+        </div>
+
+        <div class="hint">
+            Также можно просто нажать на нужную точку карты.
+        </div>
+
+        <div id="locationStatus" class="hint">
+            Место пока не выбрано.
+        </div>
+
+    </div>
+
+
+    <div class="panel">
+
+        <h3>2. Загрузите изображение</h3>
+
+        <label class="file-label" for="imageInput">
+            Изображение с контуром:
+        </label>
+
+        <input
+            type="file"
+            id="imageInput"
+            accept="image/png,image/jpeg,image/webp"
+        >
+
+        <div class="hint">
+            Желательно использовать изображение с тёмным контуром
+            на светлом фоне.
+        </div>
+
+        <br>
+
+        <button
+            type="button"
+            id="buildButton"
+            onclick="buildRoute()"
+            disabled
+        >
+            Построить маршрут
+        </button>
+
+    </div>
+
+
+    <div class="panel">
+
+        <h3>3. Карта маршрута</h3>
+
+        <div id="map"></div>
+
+        <div class="legend">
+
+            <div class="legend-item">
+                <div class="legend-line blue"></div>
+                Исходный контур
+            </div>
+
+            <div class="legend-item">
+                <div class="legend-line red"></div>
+                Построенный маршрут
+            </div>
+
+            <div class="legend-item">
+                <div class="legend-line green"></div>
+                Выбранное место
+            </div>
+
+        </div>
+
+        <div id="status">
+            Ожидание выбора места...
+        </div>
+
+    </div>
+
+</div>
+
+
+<script>
+
+let map = null;
+
+let selectedLocation = null;
+
+let locationMarker = null;
+
+let contourFeature = null;
+let routeFeature = null;
+
+const DEFAULT_CENTER = [37.6208, 55.7539];
+
+const DEFAULT_ZOOM = 12;
+
+
+function setStatus(message) {
+    document.getElementById("status").textContent = message;
+}
+
+
+function setLocationStatus(message) {
+    document.getElementById("locationStatus").textContent = message;
+}
+
+
+function updateBuildButton() {
+    document.getElementById("buildButton").disabled =
+        !selectedLocation;
+}
+
+
+async function initMap() {
+
+    try {
+
+        await ymaps3.ready;
+
+        const {
+
+            YMap,
+            YMapDefaultSchemeLayer,
+            YMapDefaultFeaturesLayer,
+            YMapFeature,
+            YMapMarker,
+            YMapListener
+
+        } = ymaps3;
+
+
+        map = new YMap(
+            document.getElementById("map"),
+            {
+                location: {
+                    center: DEFAULT_CENTER,
+                    zoom: DEFAULT_ZOOM
+                }
+            }
+        );
+
+
+        map.addChild(
+            new YMapDefaultSchemeLayer()
+        );
+
+
+        map.addChild(
+            new YMapDefaultFeaturesLayer()
+        );
+
+
+        const mapListener = new YMapListener({
+
+            layer: "any",
+
+            onClick: (object, event) => {
+
+                if (
+                    !event ||
+                    !event.coordinates
+                ) {
+                    return;
+                }
+
+                const [lon, lat] = event.coordinates;
+
+                selectLocation(
+                    lat,
+                    lon,
+                    "Место выбрано кликом по карте"
+                );
+
+            }
+
+        });
+
+
+        map.addChild(mapListener);
+
+        setStatus(
+            "Карта загружена. Выберите место кликом или через поиск."
+        );
+
+    } catch (error) {
+
+        console.error("Ошибка загрузки карты:", error);
+
+        setStatus(
+            "Не удалось загрузить карту. Проверьте API-ключ Яндекс Карт."
+        );
+
+    }
+
+}
+
+
+function selectLocation(lat, lon, message) {
+
+    selectedLocation = {
+        lat: Number(lat),
+        lon: Number(lon)
+    };
+
+
+    if (
+        !Number.isFinite(selectedLocation.lat) ||
+        !Number.isFinite(selectedLocation.lon) ||
+        Math.abs(selectedLocation.lat) > 90 ||
+        Math.abs(selectedLocation.lon) > 180
+    ) {
+
+        selectedLocation = null;
+
+        setLocationStatus("Некорректные координаты.");
+
+        updateBuildButton();
+
+        return;
+    }
+
+
+    map.setLocation({
+
+        center: [
+            selectedLocation.lon,
+            selectedLocation.lat
+        ],
+
+        zoom: 15,
+
+        duration: 300
+
+    });
+
+
+    if (locationMarker) {
+
+        map.removeChild(locationMarker);
+
+    }
+
+
+    const markerElement = document.createElement("div");
+
+    markerElement.style.width = "16px";
+    markerElement.style.height = "16px";
+    markerElement.style.background = "#28c76f";
+    markerElement.style.border = "3px solid white";
+    markerElement.style.borderRadius = "50%";
+    markerElement.style.boxShadow = "0 0 10px #000";
+
+
+    const marker = new ymaps3.YMapMarker(
+
+        {
+            coordinates: [
+                selectedLocation.lon,
+                selectedLocation.lat
+            ]
+        },
+
+        markerElement
+
+    );
+
+
+    locationMarker = marker;
+
+    map.addChild(locationMarker);
+
+
+    setLocationStatus(
+        message +
+        "\nШирота: " + selectedLocation.lat.toFixed(6) +
+        "\nДолгота: " + selectedLocation.lon.toFixed(6)
+    );
+
+
+    updateBuildButton();
+
+}
+
+
+async function searchAddress() {
+
+    const addressInput = document.getElementById("addressInput");
+
+    const address = addressInput.value.trim();
+
+    const searchButton = document.getElementById("searchButton");
+
+
+    if (!address) {
+
+        setLocationStatus(
+            "Введите название города или адрес."
+        );
+
+        addressInput.focus();
+
+        return;
+    }
+
+
+    searchButton.disabled = true;
+
+    searchButton.textContent = "Поиск...";
+
+    setLocationStatus(
+        "Ищем: " + address
+    );
+
+
+    try {
+
+        const formData = new FormData();
+
+        formData.append("address", address);
+
+
+        const response = await fetch("/geocode", {
+
+            method: "POST",
+
+            body: formData
+
+        });
+
+
+        const data = await response.json();
+
+
+        if (!response.ok) {
+
+            throw new Error(
+                data.error || "Не удалось найти место"
+            );
+
+        }
+
+
+        selectLocation(
+
+            data.lat,
+
+            data.lon,
+
+            "Найдено: " + data.display_name
+
+        );
+
+
+    } catch (error) {
+
+        console.error("Ошибка поиска:", error);
+
+        setLocationStatus(
+            "Ошибка: " + error.message
+        );
+
+    } finally {
+
+        searchButton.disabled = false;
+
+        searchButton.textContent = "Найти место";
+
+    }
+
+}
+
+
+document.getElementById("addressInput").addEventListener(
+    "keydown",
+    function(event) {
+
+        if (event.key === "Enter") {
+
+            searchAddress();
+
+        }
+
+    }
+);
+
+
+function removeOldFeatures() {
+
+    if (contourFeature) {
+
+        map.removeChild(contourFeature);
+
+        contourFeature = null;
+
+    }
+
+
+    if (routeFeature) {
+
+        map.removeChild(routeFeature);
+
+        routeFeature = null;
+
+    }
+
+}
+
+
+function normalizedToGeo(point, center, sizeMeters) {
+
+    const [x, y] = point;
+
+    const metersPerDegreeLat = 111320;
+
+    const metersPerDegreeLon =
+        111320 * Math.cos(center.lat * Math.PI / 180);
+
+
+    const lon =
+        center.lon +
+        (x - 0.5) * 2 * sizeMeters /
+        metersPerDegreeLon;
+
+
+    const lat =
+        center.lat +
+        (0.5 - y) * 2 * sizeMeters /
+        metersPerDegreeLat;
+
+
+    return [lon, lat];
+
+}
+
+
+function drawPoints(points, route, center, sizeMeters) {
+
+    removeOldFeatures();
+
+
+    const contourCoordinates = points.map(
+
+        point => normalizedToGeo(
+            point,
+            center,
+            sizeMeters
+        )
+
+    );
+
+
+    if (contourCoordinates.length >= 3) {
+
+        contourCoordinates.push(
+            contourCoordinates[0]
+        );
+
+
+        contourFeature = new ymaps3.YMapFeature({
+
+            id: "route-ai-contour",
+
+            geometry: {
+
+                type: "LineString",
+
+                coordinates: contourCoordinates
+
+            },
+
+            style: {
+
+                stroke: [
+                    {
+                        color: "#3489ff",
+                        width: 4
+                    }
+                ]
+
+            }
+
+        });
+
+
+        map.addChild(contourFeature);
+
+    }
+
+
+    if (route && route.length >= 2) {
+
+        routeFeature = new ymaps3.YMapFeature({
+
+            id: "route-ai-result",
+
+            geometry: {
+
+                type: "LineString",
+
+                coordinates: route
+
+            },
+
+            style: {
+
+                stroke: [
+                    {
+                        color: "#ff4545",
+                        width: 5
+                    }
+                ]
+
+            }
+
+        });
+
+
+        map.addChild(routeFeature);
+
+    }
+
+}
+
+
+async function buildRoute() {
+
+    if (!selectedLocation) {
+
+        setStatus("Сначала выберите место.");
+
+        return;
+
+    }
+
+
+    const imageInput = document.getElementById("imageInput");
+
+    const file = imageInput.files[0];
+
+
+    if (!file) {
+
+        setStatus("Сначала выберите изображение.");
+
+        return;
+
+    }
+
+
+    const buildButton = document.getElementById("buildButton");
+
+    buildButton.disabled = true;
+
+    buildButton.textContent = "Строим маршрут...";
+
+
+    setStatus(
+        "Извлекаем контур и ищем подходящий маршрут...\n" +
+        "Это может занять некоторое время."
+    );
+
+
+    try {
+
+        const formData = new FormData();
+
+        formData.append("image", file);
+
+        formData.append("lat", selectedLocation.lat);
+
+        formData.append("lon", selectedLocation.lon);
+
+
+        const response = await fetch("/upload", {
+
+            method: "POST",
+
+            body: formData
+
+        });
+
+
+        const data = await response.json();
+
+
+        if (!response.ok) {
+
+            throw new Error(
+                data.error || "Ошибка построения маршрута"
+            );
+
+        }
+
+
+        drawPoints(
+
+            data.optimized_points || data.points,
+
+            data.route,
+
+            data.center || selectedLocation,
+
+            data.size_m || 350
+
+        );
+
+
+        setStatus(
+
+            "Маршрут успешно построен!\n\n" +
+
+            "Оценка: " +
+            Number(data.score).toFixed(2) +
+
+            "\n\n" +
+
+            (data.message || "")
+
+        );
+
+
+        if (data.route && data.route.length > 0) {
+
+            const lons = data.route.map(point => point[0]);
+
+            const lats = data.route.map(point => point[1]);
+
+
+            const minLon = Math.min(...lons);
+            const maxLon = Math.max(...lons);
+
+            const minLat = Math.min(...lats);
+            const maxLat = Math.max(...lats);
+
+
+            map.setLocation({
+
+                center: [
+                    (minLon + maxLon) / 2,
+                    (minLat + maxLat) / 2
+                ],
+
+                zoom: 15,
+
+                duration: 500
+
+            });
+
+        }
+
+
+    } catch (error) {
+
+        console.error("Ошибка построения:", error);
+
+        setStatus(
+            "Не удалось построить маршрут:\n" +
+            error.message
+        );
+
+    } finally {
+
+        buildButton.disabled = !selectedLocation;
+
+        buildButton.textContent = "Построить маршрут";
+
+    }
+
+}
+
+
+// Запускаем карту
+initMap();
+
+</script>
+
+</body>
+</html>
