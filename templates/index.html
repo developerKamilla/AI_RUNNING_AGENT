@@ -7,7 +7,7 @@
 
     <title>Route AI — построение маршрутов</title>
 
-    <script src="https://api-maps.yandex.ru/v3/?apikey={{ YANDEX_MAPS_API_KEY }}&lang=ru_RU"></script>
+    <script src="https://api-maps.yandex.ru/v3/?apikey={{ yandex_maps_api_key }}&lang=ru_RU"></script>
 
     <style>
         * {
@@ -55,6 +55,18 @@
             flex: 1;
             min-width: 220px;
             padding: 13px;
+            border-radius: 8px;
+            border: 1px solid #414b5e;
+            background: #111620;
+            color: white;
+            font-size: 15px;
+        }
+
+        input[type="number"] {
+            display: block;
+            width: 180px;
+            padding: 12px;
+            margin-top: 8px;
             border-radius: 8px;
             border: 1px solid #414b5e;
             background: #111620;
@@ -231,6 +243,24 @@
         <div class="hint">
             Желательно использовать изображение с тёмным контуром
             на светлом фоне.
+        </div>
+
+        <label class="file-label" for="routeLength">
+            Желаемая длина маршрута (км):
+        </label>
+
+        <input
+            type="number"
+            id="routeLength"
+            min="1"
+            max="100"
+            step="0.5"
+            value="4"
+        >
+
+        <div class="hint">
+            Укажите длину маршрута от 1 до 100 км.
+            Система постарается максимально приблизиться к заданному значению.
         </div>
 
         <br>
@@ -749,6 +779,26 @@ async function buildRoute() {
     }
 
 
+    const routeLength = Number(
+        document.getElementById("routeLength").value
+    );
+
+
+    if (
+        !Number.isFinite(routeLength) ||
+        routeLength < 1 ||
+        routeLength > 100
+    ) {
+
+        setStatus(
+            "Длина маршрута должна быть от 1 до 100 км."
+        );
+
+        return;
+
+    }
+
+
     const buildButton = document.getElementById("buildButton");
 
     buildButton.disabled = true;
@@ -758,6 +808,7 @@ async function buildRoute() {
 
     setStatus(
         "Извлекаем контур и ищем подходящий маршрут...\n" +
+        "Желаемая длина: " + routeLength.toFixed(1) + " км\n" +
         "Это может занять некоторое время."
     );
 
@@ -771,6 +822,8 @@ async function buildRoute() {
         formData.append("lat", selectedLocation.lat);
 
         formData.append("lon", selectedLocation.lon);
+
+        formData.append("target_length_km", routeLength);
 
 
         const response = await fetch("/upload", {
@@ -807,18 +860,40 @@ async function buildRoute() {
         );
 
 
-        setStatus(
+        const actualLength = Number(data.actual_length_km);
 
-            "Маршрут успешно построен!\n\n" +
-
-            "Оценка: " +
-            Number(data.score).toFixed(2) +
-
-            "\n\n" +
-
-            (data.message || "")
-
+        const targetLength = Number(
+            data.target_length_km ?? routeLength
         );
+
+        const lengthDifference = Number.isFinite(actualLength)
+            ? Math.abs(actualLength - targetLength)
+            : null;
+
+
+        let resultMessage =
+            "Маршрут успешно построен!\n\n" +
+            "Желаемая длина: " +
+            targetLength.toFixed(2) + " км\n";
+
+        if (Number.isFinite(actualLength)) {
+
+            resultMessage +=
+                "Фактическая длина: " +
+                actualLength.toFixed(2) + " км\n" +
+                "Отклонение: " +
+                lengthDifference.toFixed(2) + " км\n";
+
+        }
+
+        resultMessage +=
+            "\nОценка: " +
+            Number(data.score).toFixed(2) +
+            "\n\n" +
+            (data.message || "");
+
+
+        setStatus(resultMessage);
 
 
         if (data.route && data.route.length > 0) {

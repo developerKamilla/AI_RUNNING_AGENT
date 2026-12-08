@@ -1,13 +1,13 @@
 
 import os
+import time
 import uuid
-import math
-
+import threading
 import requests
 
-from dotenv import load_dotenv
 from flask import Flask, render_template, request, jsonify
 from werkzeug.utils import secure_filename
+from dotenv import load_dotenv
 
 from route_ai.contour import extract_control_points
 from route_ai.optimizer import optimize_route
@@ -21,11 +21,129 @@ app = Flask(__name__)
 app.config["UPLOAD_FOLDER"] = "uploads"
 app.config["MAX_CONTENT_LENGTH"] = 10 * 1024 * 1024
 
-YANDEX_MAPS_API_KEY = os.getenv("YANDEX_MAPS_API_KEY")
-
 ALLOWED_EXTENSIONS = {"png", "jpg", "jpeg", "bmp"}
 
 os.makedirs(app.config["UPLOAD_FOLDER"], exist_ok=True)
+
+GEOCODE_CACHE = {}
+GEOCODE_LOCK = threading.Lock()
+LAST_GEOCODE_REQUEST = 0.0
+
+GEOCODE_URL = "https://nominatim.openstreetmap.org/search"
+
+GEOCODE_HEADERS = {
+    "User-Agent": "RouteAI-EducationalProject/1.0"
+}
+
+GEOCODE_TIMEOUT = (5, 15)
+
+
+def normalize_address(address):
+    return " ".join(address.casefold().split())
+
+
+def geocode_address(address):
+    global LAST_GEOCODE_REQUEST
+
+    cache_key = normalize_address(address)
+
+    with GEOCODE_LOCK:
+        cached = GEOCODE_CACHE.get(cache_key)
+
+    if cached:
+        print("[GEOCODE] Результат взят из кэша.")
+        return cached
+
+    params = {
+        "q": address,
+        "format": "jsonv2",
+        "limit": 1,
+        "accept-language": "ru"
+    }
+
+    for attempt in range(3):
+        try:
+            with GEOCODE_LOCK:
+                elapsed = time.monotonic() - LAST_GEOCODE_REQUEST
+                wait_time = max(0.0, 1.1 - elapsed)
+
+                if wait_time > 0:
+                    time.sleep(wait_time)
+
+                LAST_GEOCODE_REQUEST = time.monotonic()
+
+            print(
+                f"[GEOCODE] Запрос: {address} "
+                f"| попытка {attempt + 1}/3"
+            )
+
+            response = requests.get(
+                GEOCODE_URL,
+                params=params,
+                headers=GEOCODE_HEADERS,
+                timeout=GEOCODE_TIMEOUT
+            )
+
+            if response.status_code == 429:
+                retry_after = response.headers.get("Retry-After")
+
+                try:
+                    wait_time = min(float(retry_after), 30)
+                except (TypeError, ValueError):
+                    wait_time = 5
+
+                if attempt < 2:
+                    time.sleep(wait_time)
+                    continue
+
+                raise RuntimeError("Nominatim ограничил запросы.")
+
+            response.raise_for_status()
+            results = response.json()
+
+            if not results:
+                return None
+
+            place = results[0]
+
+            result = {
+                "lat": float(place["lat"]),
+                "lon": float(place["lon"]),
+                "display_name": place["display_name"]
+            }
+
+            with GEOCODE_LOCK:
+                GEOCODE_CACHE[cache_key] = result
+
+            return result
+
+        except (
+            requests.exceptions.Timeout,
+            requests.exceptions.ConnectionError
+        ) as error:
+            print("[GEOCODE] Временная ошибка:", error)
+
+            if attempt < 2:
+                time.sleep(2 * (attempt + 1))
+
+        except requests.exceptions.HTTPError as error:
+            raise RuntimeError(
+                "Сервис поиска адресов вернул HTTP-ошибку."
+            ) from error
+
+        except requests.exceptions.RequestException as error:
+            raise RuntimeError(
+                "Не удалось связаться с сервисом поиска адресов."
+            ) from error
+
+        except (ValueError, KeyError, TypeError) as error:
+            raise RuntimeError(
+                "Сервис поиска адресов вернул некорректный ответ."
+            ) from error
+
+    raise RuntimeError(
+        "Сервис поиска адресов не отвечает. Попробуйте позже."
+    )
 
 
 def allowed_file(filename):
@@ -35,31 +153,20 @@ def allowed_file(filename):
     )
 
 
-def parse_coordinates(data):
+def parse_coordinates(value):
     try:
-        lat = float(data.get("lat"))
-        lon = float(data.get("lon"))
+        coordinate = float(value)
     except (TypeError, ValueError):
-        raise ValueError(
-            "Сначала выбери место на карте или введи адрес"
-        )
+        raise ValueError("Некорректные координаты.")
 
-    if not math.isfinite(lat) or not math.isfinite(lon):
-        raise ValueError("Некорректные координаты")
-
-    if not -90 <= lat <= 90 or not -180 <= lon <= 180:
-        raise ValueError("Координаты находятся вне допустимого диапазона")
-
-    return lat, lon
+    return coordinate
 
 
 @app.route("/")
 def index():
     return render_template(
         "index.html",
-
-        # Важно: имя совпадает с переменной в HTML
-        YANDEX_MAPS_API_KEY=YANDEX_MAPS_API_KEY
+        yandex_maps_api_key=os.getenv("YANDEX_MAPS_API_KEY")
     )
 
 
@@ -69,127 +176,92 @@ def geocode():
 
     if not address:
         return jsonify({
-            "error": "Введите город или адрес"
+            "error": "Введите адрес или название места."
         }), 400
 
-    url = "https://nominatim.openstreetmap.org/search"
-
-    headers = {
-        "User-Agent": "RouteAI-Educational-Project/1.0"
-    }
-
-    params = {
-        "q": address,
-        "format": "jsonv2",
-        "limit": 1
-    }
-
     try:
-        response = requests.get(
-            url,
-            params=params,
-            headers=headers,
-            timeout=(5, 30)
-        )
+        result = geocode_address(address)
 
-        response.raise_for_status()
-        data = response.json()
-
-        if not data:
+        if result is None:
             return jsonify({
-                "error": "Город или адрес не найден"
+                "error": "Место не найдено. Проверьте адрес."
             }), 404
 
-        return jsonify({
-            "lat": float(data[0]["lat"]),
-            "lon": float(data[0]["lon"]),
-            "display_name": data[0]["display_name"]
-        })
+        return jsonify(result)
 
-    except requests.exceptions.Timeout:
-        app.logger.warning("Nominatim timeout")
-
-        return jsonify({
-            "error": (
-                "Сервис поиска адресов не отвечает. "
-                "Попробуйте позже или выберите место на карте."
-            )
-        }), 503
-
-    except requests.exceptions.RequestException:
-        app.logger.exception("Ошибка геокодирования")
-
-        return jsonify({
-            "error": "Не удалось связаться с сервисом поиска адресов"
-        }), 502
-
-    except (ValueError, KeyError, TypeError):
-        app.logger.exception("Некорректный ответ геокодера")
-
-        return jsonify({
-            "error": "Сервис вернул некорректные данные"
-        }), 502
+    except RuntimeError as error:
+        return jsonify({"error": str(error)}), 503
 
 
 @app.route("/upload", methods=["POST"])
 def upload():
-
-    if "image" not in request.files:
-        return jsonify({
-            "error": "Изображение не выбрано"
-        }), 400
-
-    file = request.files["image"]
-
-    if file.filename == "":
-        return jsonify({
-            "error": "Выбери файл"
-        }), 400
-
-    if not allowed_file(file.filename):
-        return jsonify({
-            "error": "Поддерживаются PNG, JPG и BMP"
-        }), 400
+    filepath = None
 
     try:
-        center_lat, center_lon = parse_coordinates(request.form)
+        if "image" not in request.files:
+            return jsonify({
+                "error": "Изображение не было передано."
+            }), 400
 
-    except ValueError as error:
-        return jsonify({
-            "error": str(error)
-        }), 400
+        file = request.files["image"]
 
-    safe_name = secure_filename(file.filename)
+        if file.filename == "":
+            return jsonify({
+                "error": "Выберите изображение."
+            }), 400
 
-    if "." not in safe_name:
-        return jsonify({
-            "error": "Некорректное имя файла"
-        }), 400
+        if not allowed_file(file.filename):
+            return jsonify({
+                "error": "Поддерживаются только PNG, JPG, JPEG и BMP."
+            }), 400
 
-    extension = safe_name.rsplit(".", 1)[1].lower()
+        lat = parse_coordinates(request.form.get("lat"))
+        lon = parse_coordinates(request.form.get("lon"))
 
-    filename = f"{uuid.uuid4().hex}.{extension}"
+        if not -90 <= lat <= 90:
+            raise ValueError("Некорректная широта.")
 
-    filepath = os.path.join(
-        app.config["UPLOAD_FOLDER"],
-        filename
-    )
+        if not -180 <= lon <= 180:
+            raise ValueError("Некорректная долгота.")
 
-    file.save(filepath)
+        try:
+            target_length_km = float(
+                request.form.get("target_length_km", "4")
+            )
+        except (TypeError, ValueError):
+            raise ValueError("Укажи корректную длину маршрута.")
 
-    try:
-        print("\n========== НОВЫЙ ЗАПРОС ==========")
-        print(f"Выбранное место: {center_lat}, {center_lon}")
+        if not 1 <= target_length_km <= 100:
+            raise ValueError(
+                "Длина маршрута должна быть от 1 до 100 км."
+            )
 
-        # 1. Извлекаем контрольные точки изображения
+        extension = secure_filename(file.filename).rsplit(".", 1)[1].lower()
+        filename = f"{uuid.uuid4().hex}.{extension}"
+
+        filepath = os.path.join(
+            app.config["UPLOAD_FOLDER"],
+            filename
+        )
+
+        file.save(filepath)
+
+        print("[UPLOAD] Извлечение контура...")
         points = extract_control_points(filepath)
 
-        # 2. Оптимизируем маршрут
+        print(
+            f"[UPLOAD] Запуск оптимизации. "
+            f"Целевая длина: {target_length_km} км"
+        )
+
         result = optimize_route(
             points,
-            center_lat=center_lat,
-            center_lon=center_lon
+            center_lat=lat,
+            center_lon=lon,
+            target_length_km=target_length_km
         )
+
+        actual_length_km = result.get("actual_length_km")
 
         return jsonify({
             "points": result.get("points", points),
@@ -198,40 +270,47 @@ def upload():
             "score": result["score"],
 
             "center": {
-                "lat": center_lat,
-                "lon": center_lon
+                "lat": lat,
+                "lon": lon
             },
 
-            "size_m": SHAPE_HALF_SIZE_M,
+            "size_m": result.get("size_m", SHAPE_HALF_SIZE_M),
+            "message": "Оптимизация завершена.",
 
-            "message": (
-                f"Контур: {len(points)} точек. "
-                f"Маршрут: {len(result['route'])} точек. "
-                f"Оптимизация завершена."
-            )
+            "target_length_km": target_length_km,
+            "actual_length_km": actual_length_km,
+
+            "ai_used": result.get("ai_used", False),
+            "ai_log": result.get("ai_log", []),
+            "improvement_percent": result.get(
+                "improvement_percent", 0
+            ),
+
+            "timing": result.get("timing", {})
         })
 
     except ValueError as error:
-        return jsonify({
-            "error": str(error)
-        }), 400
+        return jsonify({"error": str(error)}), 400
 
-    except Exception:
-        app.logger.exception(
-            "Ошибка обработки изображения"
-        )
+    except Exception as error:
+        print(f"[UPLOAD] Ошибка построения маршрута: {error}")
 
         return jsonify({
-            "error": (
-                "Не удалось обработать изображение "
-                "или построить маршрут"
-            )
+            "error": "Внутренняя ошибка при построении маршрута.",
+            "details": str(error)
         }), 500
 
     finally:
-        if os.path.exists(filepath):
-            os.remove(filepath)
+        if filepath and os.path.exists(filepath):
+            try:
+                os.remove(filepath)
+            except OSError as error:
+                print("[UPLOAD] Не удалось удалить файл:", error)
 
 
 if __name__ == "__main__":
-    app.run(debug=True)
+    app.run(
+        host="127.0.0.1",
+        port=5000,
+        debug=True
+    )
