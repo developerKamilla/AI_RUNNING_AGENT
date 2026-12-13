@@ -1,1 +1,0 @@
-путь/к/вашему/большому/файлу filter=lfs diff=lfs merge=lfs -text
