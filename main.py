@@ -1,9 +1,7 @@
 
 import os
-import time
 import uuid
-import threading
-import requests
+from datetime import date
 
 from flask import Flask, render_template, request, jsonify
 from werkzeug.utils import secure_filename
@@ -12,6 +10,9 @@ from dotenv import load_dotenv
 from route_ai.contour import extract_control_points
 from route_ai.optimizer import optimize_route
 from route_ai.osm_router import SHAPE_HALF_SIZE_M
+from route_ai.geocode import geocode_address
+from route_ai import agent as agent_module
+from route_ai import memory as memory_module
 
 
 load_dotenv()
@@ -25,125 +26,13 @@ ALLOWED_EXTENSIONS = {"png", "jpg", "jpeg", "bmp"}
 
 os.makedirs(app.config["UPLOAD_FOLDER"], exist_ok=True)
 
-GEOCODE_CACHE = {}
-GEOCODE_LOCK = threading.Lock()
-LAST_GEOCODE_REQUEST = 0.0
-
-GEOCODE_URL = "https://nominatim.openstreetmap.org/search"
-
-GEOCODE_HEADERS = {
-    "User-Agent": "RouteAI-EducationalProject/1.0"
+DEFAULT_TEMPLATES = {
+    "recovery": {"distance_km": 4, "duration_min": 30},
+    "easy": {"distance_km": 6, "duration_min": 40, "target_hr": [135, 150]},
+    "long": {"distance_km": 10, "duration_min": 70},
+    "tempo": {"distance_km": 7, "duration_min": 45},
+    "interval": {"distance_km": 6, "duration_min": 45},
 }
-
-GEOCODE_TIMEOUT = (5, 15)
-
-
-def normalize_address(address):
-    return " ".join(address.casefold().split())
-
-
-def geocode_address(address):
-    global LAST_GEOCODE_REQUEST
-
-    cache_key = normalize_address(address)
-
-    with GEOCODE_LOCK:
-        cached = GEOCODE_CACHE.get(cache_key)
-
-    if cached:
-        print("[GEOCODE] Результат взят из кэша.")
-        return cached
-
-    params = {
-        "q": address,
-        "format": "jsonv2",
-        "limit": 1,
-        "accept-language": "ru"
-    }
-
-    for attempt in range(3):
-        try:
-            with GEOCODE_LOCK:
-                elapsed = time.monotonic() - LAST_GEOCODE_REQUEST
-                wait_time = max(0.0, 1.1 - elapsed)
-
-                if wait_time > 0:
-                    time.sleep(wait_time)
-
-                LAST_GEOCODE_REQUEST = time.monotonic()
-
-            print(
-                f"[GEOCODE] Запрос: {address} "
-                f"| попытка {attempt + 1}/3"
-            )
-
-            response = requests.get(
-                GEOCODE_URL,
-                params=params,
-                headers=GEOCODE_HEADERS,
-                timeout=GEOCODE_TIMEOUT
-            )
-
-            if response.status_code == 429:
-                retry_after = response.headers.get("Retry-After")
-
-                try:
-                    wait_time = min(float(retry_after), 30)
-                except (TypeError, ValueError):
-                    wait_time = 5
-
-                if attempt < 2:
-                    time.sleep(wait_time)
-                    continue
-
-                raise RuntimeError("Nominatim ограничил запросы.")
-
-            response.raise_for_status()
-            results = response.json()
-
-            if not results:
-                return None
-
-            place = results[0]
-
-            result = {
-                "lat": float(place["lat"]),
-                "lon": float(place["lon"]),
-                "display_name": place["display_name"]
-            }
-
-            with GEOCODE_LOCK:
-                GEOCODE_CACHE[cache_key] = result
-
-            return result
-
-        except (
-            requests.exceptions.Timeout,
-            requests.exceptions.ConnectionError
-        ) as error:
-            print("[GEOCODE] Временная ошибка:", error)
-
-            if attempt < 2:
-                time.sleep(2 * (attempt + 1))
-
-        except requests.exceptions.HTTPError as error:
-            raise RuntimeError(
-                "Сервис поиска адресов вернул HTTP-ошибку."
-            ) from error
-
-        except requests.exceptions.RequestException as error:
-            raise RuntimeError(
-                "Не удалось связаться с сервисом поиска адресов."
-            ) from error
-
-        except (ValueError, KeyError, TypeError) as error:
-            raise RuntimeError(
-                "Сервис поиска адресов вернул некорректный ответ."
-            ) from error
-
-    raise RuntimeError(
-        "Сервис поиска адресов не отвечает. Попробуйте позже."
-    )
 
 
 def allowed_file(filename):
@@ -162,10 +51,35 @@ def parse_coordinates(value):
     return coordinate
 
 
+def build_profile(payload):
+    """Дополняет профиль пользователя значениями по умолчанию.
+
+    Используется для ручного ввода на вкладке «Тренировка».
+    """
+    profile = dict(payload or {})
+
+    profile.setdefault("as_of", date.today().isoformat())
+    profile.setdefault("user_goal", "general_fitness")
+    profile.setdefault("check_in", "okay")
+    profile.setdefault("available_time_min", 45)
+    profile.setdefault("workout_templates", DEFAULT_TEMPLATES)
+    profile.setdefault("activity_history_start", None)
+
+    return profile
+
+
 @app.route("/")
 def index():
     return render_template(
         "index.html",
+        yandex_maps_api_key=os.getenv("YANDEX_MAPS_API_KEY")
+    )
+
+
+@app.route("/preview")
+def preview():
+    return render_template(
+        "_preview.html",
         yandex_maps_api_key=os.getenv("YANDEX_MAPS_API_KEY")
     )
 
@@ -306,6 +220,168 @@ def upload():
                 os.remove(filepath)
             except OSError as error:
                 print("[UPLOAD] Не удалось удалить файл:", error)
+
+
+@app.route("/api/recommend", methods=["POST"])
+def api_recommend():
+    """Рекомендация тренировки по профилю (ручной ввод или пример)."""
+    payload = request.get_json(silent=True) or {}
+
+    user_id = payload.get("user_id", "demo")
+    use_qwen = bool(payload.get("use_qwen", False))
+
+    try:
+        profile = build_profile(payload.get("profile"))
+
+        workout, trace, _ = agent_module.recommend_workout_tool(
+            profile, use_qwen=use_qwen
+        )
+
+        try:
+            memory_module.safe_user_id(user_id)
+            memory_module.set_profile(user_id, profile)
+            memory_module.set_last_recommendation(user_id, workout)
+        except ValueError:
+            pass
+
+        return jsonify({
+            "workout": workout,
+            "trace": trace,
+            "profile": profile,
+        })
+
+    except ValueError as error:
+        return jsonify({"error": str(error)}), 400
+
+    except Exception as error:
+        print("[RECOMMEND] Ошибка:", error)
+        return jsonify({
+            "error": "Не удалось подобрать тренировку.",
+            "details": f"{type(error).__name__}: {error}",
+        }), 500
+
+
+@app.route("/api/garmin", methods=["POST"])
+def api_garmin():
+    """Профиль из Garmin Connect по дате (нужен GARMIN_PERSONAL_API_KEY)."""
+    payload = request.get_json(silent=True) or {}
+
+    user_id = payload.get("user_id", "demo")
+    preferences = payload.get("preferences") or {}
+    raw_date = payload.get("date")
+
+    try:
+        as_of = date.fromisoformat(raw_date) if raw_date else date.today()
+    except (TypeError, ValueError):
+        return jsonify({"error": "Некорректная дата."}), 400
+
+    try:
+        agent_module._ensure_training_path()
+        from training_agent.garmin import load_profile
+
+        profile = load_profile(preferences, as_of)
+
+        try:
+            memory_module.safe_user_id(user_id)
+            memory_module.set_profile(user_id, profile)
+        except ValueError:
+            pass
+
+        return jsonify({"profile": profile, "source": "garmin"})
+
+    except RuntimeError as error:
+        return jsonify({
+            "error": str(error),
+            "source": "garmin",
+        }), 503
+
+    except Exception as error:
+        print("[GARMIN] Ошибка:", error)
+        return jsonify({
+            "error": "Ошибка чтения данных Garmin.",
+            "details": f"{type(error).__name__}: {error}",
+            "source": "garmin",
+        }), 500
+
+
+@app.route("/api/chat", methods=["POST"])
+def api_chat():
+    payload = request.get_json(silent=True) or {}
+
+    user_id = payload.get("user_id", "demo")
+    message = payload.get("message", "")
+    confirmed = bool(payload.get("confirmed", False))
+    use_qwen = bool(payload.get("use_qwen", False))
+    profile = payload.get("profile")
+
+    try:
+        result = agent_module.run_agent(
+            user_id,
+            message,
+            confirmed=confirmed,
+            use_qwen=use_qwen,
+            profile=profile,
+        )
+        return jsonify(result)
+
+    except ValueError as error:
+        return jsonify({"error": str(error)}), 400
+
+    except Exception as error:
+        print("[CHAT] Ошибка:", error)
+        return jsonify({
+            "error": "Внутренняя ошибка агента.",
+            "details": f"{type(error).__name__}: {error}",
+        }), 500
+
+
+@app.route("/api/chat/new", methods=["POST"])
+def api_chat_new():
+    payload = request.get_json(silent=True) or {}
+    user_id = payload.get("user_id", "demo")
+
+    try:
+        return jsonify(agent_module.new_chat(user_id))
+    except ValueError as error:
+        return jsonify({"error": str(error)}), 400
+
+
+@app.route("/api/memory", methods=["GET", "POST"])
+def api_memory():
+    if request.method == "GET":
+        user_id = request.args.get("user_id", "demo")
+
+        try:
+            data = memory_module.load_memory(user_id)
+        except ValueError as error:
+            return jsonify({"error": str(error)}), 400
+
+        data = dict(data)
+        data["history"] = data.get("history", [])[-30:]
+
+        return jsonify(data)
+
+    payload = request.get_json(silent=True) or {}
+    user_id = payload.get("user_id", "demo")
+
+    try:
+        memory_module.safe_user_id(user_id)
+
+        if "profile" in payload:
+            memory_module.set_profile(user_id, payload["profile"])
+
+        if payload.get("fact"):
+            memory_module.add_fact(user_id, payload["fact"])
+
+        return jsonify(memory_module.load_memory(user_id))
+
+    except ValueError as error:
+        return jsonify({"error": str(error)}), 400
+
+
+@app.route("/api/agent/info", methods=["GET"])
+def api_agent_info():
+    return jsonify(agent_module.agent_info())
 
 
 if __name__ == "__main__":

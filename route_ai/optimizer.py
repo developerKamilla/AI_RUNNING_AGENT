@@ -231,7 +231,12 @@ def optimize_route(points, center_lat, center_lon, attempts=DEFAULT_ATTEMPTS,
     print("\n========== ОПТИМИЗАЦИЯ ==========")
     print(f"Целевая длина: {target_length_km:.2f} км; лимит построений: {MAX_ROUTE_BUILDS}")
     total_started=time.perf_counter()
-    graph_started=time.perf_counter(); graph=load_graph(center_lat,center_lon); graph_time=time.perf_counter()-graph_started
+    # Радиус графа подбираем под целевую длину: короче маршрут — меньше граф,
+    # значит быстрее скачивание и фильтрация.
+    needed_radius_m=target_length_km*1000/(2*math.pi)
+    graph_dist=int(max(1200,min(12000,needed_radius_m*2.2+400)))
+    print(f"Радиус дорожного графа: {graph_dist} м")
+    graph_started=time.perf_counter(); graph=load_graph(center_lat,center_lon,dist=graph_dist); graph_time=time.perf_counter()-graph_started
     timing={"graph_loading":graph_time,"route_building":0.0,"scoring":0.0,"planner":0.0,"critic":0.0,"total":0.0}
     history=[]; evaluated=set(); route_build_count=0; cache_hits=0; ai_used=False; ai_call_count=0; ai_log=[]
     rng=random.Random(42)

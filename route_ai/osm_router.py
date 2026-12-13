@@ -2,10 +2,13 @@ import os
 import math
 import ast
 
+import numpy as np
 import osmnx as ox
 import networkx as nx
 
-GRAPH_DIST = 12000
+# Радиус bbox дорожного графа (м). Меньше — быстрее скачивание и фильтрация,
+# а контур прогулки (обычно 0.7–4 км) всё равно помещается с запасом.
+GRAPH_DIST = 3000
 SHAPE_HALF_SIZE_M = 350
 GRAPH_FOLDER = "graphs"
 MAX_SNAP_DISTANCE_M = 1500
@@ -30,7 +33,10 @@ os.makedirs(GRAPH_FOLDER, exist_ok=True)
 ox.settings.requests_timeout = 180
 ox.settings.use_cache = True
 ox.settings.log_console = True
-ox.settings.overpass_url = "https://maps.vk.com/osm/tools/overpass/api"
+# Overpass можно переопределить через .env (OVERPASS_URL), если сервер тормозит.
+ox.settings.overpass_url = os.getenv(
+    "OVERPASS_URL", "https://maps.vk.com/osm/tools/overpass/api"
+)
 
 
 def get_tag_values(value):
@@ -112,6 +118,16 @@ def filter_walking_graph(graph):
     graph.remove_edges_from(remove)
     isolated = list(nx.isolates(graph))
     graph.remove_nodes_from(isolated)
+
+    # Оставляем крупнейшую связную компоненту: иначе отдельные участки
+    # маршрута могут оказаться в разных «островах» и путь не построится.
+    components = list(nx.connected_components(graph.to_undirected()))
+    if components:
+        largest = max(components, key=len)
+        if len(largest) < graph.number_of_nodes():
+            print(f"[OSM FILTER] Оставляем крупнейшую компоненту: {len(largest)} из {graph.number_of_nodes()} узлов")
+            graph = graph.subgraph(largest).copy()
+
     print(f"[OSM FILTER] Всего рёбер: {total}; удалено: {len(remove)}; осталось: {graph.number_of_edges()}")
     if graph.number_of_edges() == 0:
         raise ValueError("После фильтрации не осталось доступных пешеходных дорог.")
@@ -185,20 +201,55 @@ def calculate_route_length(route_nodes, graph):
     return total
 
 
+def _graph_node_arrays(graph):
+    """Возвращает кэш координат узлов (nodes, lons, lats).
+
+    Кэш хранится в атрибутах графа, чтобы не пересобирать массивы на каждой
+    итерации оптимизации.
+    """
+    cached = graph.graph.get("_route_ai_node_arrays")
+    if cached is not None:
+        return cached
+
+    nodes = list(graph.nodes)
+    lons = np.array([float(graph.nodes[n]["x"]) for n in nodes], dtype=float)
+    lats = np.array([float(graph.nodes[n]["y"]) for n in nodes], dtype=float)
+    cached = (nodes, lons, lats)
+    graph.graph["_route_ai_node_arrays"] = cached
+    return cached
+
+
+def _nearest_node(nodes, lons, lats, lon, lat):
+    """Ближайший узел к точке через векторный пересчёт (без scikit-learn)."""
+    meters_lon = 111320.0 * math.cos(math.radians(lat))
+    dlat = (lats - lat) * 111320.0
+    dlon = (lons - lon) * meters_lon
+    d2 = dlat * dlat + dlon * dlon
+    index = int(np.argmin(d2))
+    return nodes[index], math.sqrt(float(d2[index]))
+
+
 def snap_points_to_nodes(geo_points, graph):
     if not geo_points:
         raise ValueError("Нет контрольных точек.")
-    xs, ys = [p[0] for p in geo_points], [p[1] for p in geo_points]
-    nodes, distances = ox.distance.nearest_nodes(graph, X=xs, Y=ys, return_dist=True)
-    nodes = list(nodes)
-    distances = [float(d) for d in distances]
-    if len(nodes) != len(geo_points):
-        raise ValueError("Не удалось привязать все контрольные точки к графу.")
+
+    nodes, lons, lats = _graph_node_arrays(graph)
+
+    if len(nodes) == 0:
+        raise ValueError("Дорожный граф пуст.")
+
+    snapped, distances = [], []
+
+    for lon, lat in geo_points:
+        node, distance = _nearest_node(nodes, lons, lats, float(lon), float(lat))
+        snapped.append(node)
+        distances.append(distance)
+
     max_distance = max(distances, default=0.0)
-    print(f"[ROUTE] Контрольных точек: {len(nodes)}; уникальных узлов: {len(set(nodes))}; максимальная привязка: {max_distance:.1f} м")
+    print(f"[ROUTE] Контрольных точек: {len(snapped)}; уникальных узлов: {len(set(snapped))}; максимальная привязка: {max_distance:.1f} м")
     if max_distance > MAX_SNAP_DISTANCE_M:
         raise ValueError("Контрольная точка слишком далеко от пешеходной дороги. Уменьши размер контура или увеличь GRAPH_DIST.")
-    return nodes, distances
+    return snapped, distances
 
 
 def build_segment(graph, start, end, label=""):
@@ -217,11 +268,12 @@ def build_segment(graph, start, end, label=""):
 def _check_points_inside_graph(geo_points, graph):
     if graph.number_of_nodes() == 0:
         raise ValueError("Дорожный граф пуст.")
-    xs = [float(data["x"]) for _, data in graph.nodes(data=True)]
-    ys = [float(data["y"]) for _, data in graph.nodes(data=True)]
+    _, lons, lats = _graph_node_arrays(graph)
     margin = 0.012  # небольшой запас в градусах; окончательная проверка — расстояние привязки
+    min_lon, max_lon = float(lons.min()), float(lons.max())
+    min_lat, max_lat = float(lats.min()), float(lats.max())
     for lon, lat in geo_points:
-        if not (min(xs) - margin <= lon <= max(xs) + margin and min(ys) - margin <= lat <= max(ys) + margin):
+        if not (min_lon - margin <= lon <= max_lon + margin and min_lat - margin <= lat <= max_lat + margin):
             raise ValueError("Контур вышел за пределы загруженного дорожного графа. Увеличь GRAPH_DIST.")
 
 

@@ -1,0 +1,33 @@
+{
+  "as_of": "2026-12-07",
+  "sleep_hours": 6.3,
+  "resting_hr": 60,
+  "baseline_resting_hr": 56,
+  "hrv": 47,
+  "baseline_hrv": 52,
+  "vo2max": 49,
+  "source_readiness": "medium",
+  "activity_history_start": "2026-11-03",
+  "workouts": [
+    {"date": "2026-11-07", "running_km": 10, "intensity": "easy"},
+    {"date": "2026-11-09", "running_km": 8, "intensity": "moderate"},
+    {"date": "2026-11-14", "running_km": 11, "intensity": "easy"},
+    {"date": "2026-11-16", "running_km": 8, "intensity": "easy"},
+    {"date": "2026-11-21", "running_km": 12, "intensity": "easy"},
+    {"date": "2026-11-23", "running_km": 6, "intensity": "moderate"},
+    {"date": "2026-11-28", "running_km": 10, "intensity": "easy"},
+    {"date": "2026-11-30", "running_km": 8, "intensity": "easy"},
+    {"date": "2026-12-04", "running_km": 10, "intensity": "easy"},
+    {"date": "2026-12-06", "running_km": 8, "intensity": "hard"}
+  ],
+  "check_in": "wants_easy",
+  "user_goal": "10k",
+  "available_time_min": 45,
+  "workout_templates": {
+    "recovery": {"distance_km": 4, "duration_min": 30},
+    "easy": {"distance_km": 6, "duration_min": 40, "target_hr": [135, 150]},
+    "long": {"distance_km": 10, "duration_min": 70},
+    "tempo": {"distance_km": 7, "duration_min": 45},
+    "interval": {"distance_km": 6, "duration_min": 45}
+  }
+}
