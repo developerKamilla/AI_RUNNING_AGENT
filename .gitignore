@@ -1,5 +1,4 @@
-
-# Secrets and environment variables
+﻿# Secrets and environment variables
 .env
 .env.*
 !.env.example
@@ -7,15 +6,13 @@
 # Python cache
 __pycache__/
 *.py[cod]
-*$py.class
+*.class
 
 # Virtual environments
 .venv/
 venv/
 env/
 ENV/
-
-# Anaconda
 .conda/
 
 # IDE
@@ -39,6 +36,10 @@ dist/
 # Generated maps and results
 output/*
 !output/.gitkeep
+
+# Скачанные карты и кэш — не хранить в репозитории
+graphs/
+cache/
 
 # OS files
 .DS_Store
