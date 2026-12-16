@@ -180,6 +180,7 @@ def upload():
         return jsonify({
             "points": result.get("points", points),
             "optimized_points": result["points"],
+            "routes": result.get("routes", []),
             "route": result["route"],
             "score": result["score"],
 
@@ -188,7 +189,7 @@ def upload():
                 "lon": lon
             },
 
-            "size_m": result.get("size_m", SHAPE_HALF_SIZE_M),
+            "size_m": result.get("effective_size_m", SHAPE_HALF_SIZE_M),
             "message": "Оптимизация завершена.",
 
             "target_length_km": target_length_km,

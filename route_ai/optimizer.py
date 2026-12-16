@@ -231,12 +231,7 @@ def optimize_route(points, center_lat, center_lon, attempts=DEFAULT_ATTEMPTS,
     print("\n========== ОПТИМИЗАЦИЯ ==========")
     print(f"Целевая длина: {target_length_km:.2f} км; лимит построений: {MAX_ROUTE_BUILDS}")
     total_started=time.perf_counter()
-    # Радиус графа подбираем под целевую длину: короче маршрут — меньше граф,
-    # значит быстрее скачивание и фильтрация.
-    needed_radius_m=target_length_km*1000/(2*math.pi)
-    graph_dist=int(max(1200,min(12000,needed_radius_m*2.2+400)))
-    print(f"Радиус дорожного графа: {graph_dist} м")
-    graph_started=time.perf_counter(); graph=load_graph(center_lat,center_lon,dist=graph_dist); graph_time=time.perf_counter()-graph_started
+    graph_started=time.perf_counter(); graph=load_graph(center_lat,center_lon); graph_time=time.perf_counter()-graph_started
     timing={"graph_loading":graph_time,"route_building":0.0,"scoring":0.0,"planner":0.0,"critic":0.0,"total":0.0}
     history=[]; evaluated=set(); route_build_count=0; cache_hits=0; ai_used=False; ai_call_count=0; ai_log=[]
     rng=random.Random(42)
@@ -345,5 +340,54 @@ def optimize_route(points, center_lat, center_lon, attempts=DEFAULT_ATTEMPTS,
     for name,value in timing.items(): print(f"{name}: {value:.2f} сек.")
     print("Целевая длина достигнута!" if length_reached else "ВНИМАНИЕ: целевая длина не достигнута.")
 
-    best.update({"ai_used":ai_used,"ai_log":ai_log,"ai_call_count":ai_call_count,"original_score":original_score,"improvement_percent":improvement_percent,"timing":timing,"route_build_count":route_build_count,"cache_hits":cache_hits,"length_reached":length_reached,"history_count":len(history)})
+    # Два независимых представления уже построенных кандидатов:
+    # 1) лучшее общее сходство с контуром;
+    # 2) более плавный маршрут с меньшим числом резких поворотов и повторов.
+    def smoothness(candidate):
+        local = to_local_coordinates(candidate["route"], center_lat, center_lon)
+        turns = calculate_turn_penalty(local)
+        repeated = calculate_repeated_edge_penalty(local)
+        return turns * 0.35 + repeated * 100.0
+
+    smooth_pool = [item for item in history if item is not best]
+    # Предпочитаем кандидатов с близкой целевой длиной, но не исключаем
+    # другие варианты, если подходящих по длине нет.
+    length_tolerance = max(0.5, target_length_km * 0.20)
+    near_length = [item for item in smooth_pool
+                   if item["length_difference_km"] <= length_tolerance]
+    if near_length:
+        smooth_pool = near_length
+    smooth_candidate = min(smooth_pool, key=smoothness) if smooth_pool else best
+
+    def public_candidate(item, title, description, kind):
+        return {
+            "title": title,
+            "description": description,
+            "kind": kind,
+            "route": item["route"],
+            "actual_length_km": item["actual_length_km"],
+            "target_length_km": item["target_length_km"],
+            "score": item["score"],
+            "smoothness_score": round(smoothness(item), 3),
+        }
+
+    routes = [
+        public_candidate(
+            best,
+            "Вариант 1 — ближе к рисунку",
+            "Приоритет — общее сходство с исходным контуром и целевая длина.",
+            "shape",
+        ),
+        public_candidate(
+            smooth_candidate,
+            "Вариант 2 — более плавный",
+            "Приоритет — меньше резких поворотов и повторно пройденных участков.",
+            "smooth",
+        ),
+    ]
+    # Если поиск нашёл только один уникальный маршрут, не показываем его дважды.
+    if routes[0]["route"] == routes[1]["route"]:
+        routes = routes[:1]
+
+    best.update({"routes": routes, "ai_used":ai_used,"ai_log":ai_log,"ai_call_count":ai_call_count,"original_score":original_score,"improvement_percent":improvement_percent,"timing":timing,"route_build_count":route_build_count,"cache_hits":cache_hits,"length_reached":length_reached,"history_count":len(history)})
     return best

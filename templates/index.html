@@ -178,6 +178,17 @@
         .legend-line.red { background: linear-gradient(90deg, #ff4545, #ff7373); }
         .legend-line.green { background: linear-gradient(90deg, #28c76f, #5ae08f); }
 
+        /* ---------- ROUTE OPTIONS ---------- */
+        #routeOptions { display: none; margin: 16px 0; }
+        .route-options-heading { color: #dce7fb; font-weight: 750; margin-bottom: 10px; }
+        .route-options-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+        .route-option { text-align: left; white-space: normal; width: 100%; padding: 16px; background: rgba(8,12,20,.62); border: 1px solid rgba(85,105,150,.3); box-shadow: none; }
+        .route-option.active { border-color: #6b91ff; background: rgba(55,91,170,.28); box-shadow: 0 0 0 2px rgba(90,130,220,.16); }
+        .route-option-title { display: block; font-size: 1rem; margin-bottom: 6px; color: #eef4ff; }
+        .route-option-description { display: block; color: #aab6cc; font-size: .82rem; font-weight: 400; line-height: 1.45; }
+        .route-option-metrics { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+        .route-option-metrics span { border-radius: 8px; padding: 5px 8px; background: rgba(8,12,20,.65); color: #cbd8ef; font-size: .78rem; }
+
         /* ---------- WORKOUT ---------- */
         .segmented { display: inline-flex; background: rgba(8, 12, 20, 0.6); border: 1px solid rgba(85,105,150,0.25); border-radius: 12px; padding: 4px; gap: 4px; margin-bottom: 18px; }
         .segmented button { background: transparent; box-shadow: none; color: #9aa7c0; padding: 10px 18px; border-radius: 9px; }
@@ -239,6 +250,7 @@
             .panel { padding: 20px; }
             #map { height: 440px; }
             .chat-layout { grid-template-columns: 1fr; }
+            .route-options-grid { grid-template-columns: 1fr; }
         }
         @media (max-width: 640px) {
             h1 { font-size: 1.7rem; }
@@ -304,6 +316,7 @@
             <div class="panel">
                 <h3><span class="step-num">3</span> Карта маршрута</h3>
                 <div id="map"></div>
+                <div id="routeOptions"></div>
                 <div class="legend">
                     <div class="legend-item"><div class="legend-line blue"></div> Исходный контур</div>
                     <div class="legend-item"><div class="legend-line red"></div> Построенный маршрут</div>
@@ -484,7 +497,8 @@
 
         /* ============ YANDEX MAP ============ */
         let map = null, mapInited = false;
-        let selectedLocation = null, locationMarker = null, contourFeature = null, routeFeature = null;
+        let selectedLocation = null, locationMarker = null, contourFeature = null;
+        let routeFeatures = [], routeCandidates = [], selectedRouteIndex = 0;
         const DEFAULT_CENTER = [37.6208, 55.7539];
         const DEFAULT_ZOOM = 12;
 
@@ -557,7 +571,8 @@
 
         function removeOldFeatures() {
             if (contourFeature) { map.removeChild(contourFeature); contourFeature = null; }
-            if (routeFeature) { map.removeChild(routeFeature); routeFeature = null; }
+            routeFeatures.forEach(feature => { try { map.removeChild(feature); } catch (_) {} });
+            routeFeatures = [];
         }
 
         function normalizedToGeo(point, center, sizeMeters) {
@@ -566,22 +581,61 @@
             return [center.lon + (x - 0.5) * 2 * sizeMeters / mLon, center.lat + (0.5 - y) * 2 * sizeMeters / mLat];
         }
 
-        function drawPoints(points, route, center, sizeMeters) {
-            removeOldFeatures();
+        function drawContour(points, center, sizeMeters) {
             const contour = points.map(p => normalizedToGeo(p, center, sizeMeters));
             if (contour.length >= 3) {
                 contour.push(contour[0]);
                 contourFeature = new ymaps3.YMapFeature({ id: "route-ai-contour",
                     geometry: { type: "LineString", coordinates: contour },
-                    style: { stroke: [{ color: "#3489ff", width: 5 }] } });
+                    style: { stroke: [{ color: "#3489ff", width: 4, dash: [8, 6] }] } });
                 map.addChild(contourFeature);
             }
-            if (route && route.length >= 2) {
-                routeFeature = new ymaps3.YMapFeature({ id: "route-ai-result",
-                    geometry: { type: "LineString", coordinates: route },
-                    style: { stroke: [{ color: "#ff4545", width: 5 }] } });
-                map.addChild(routeFeature);
-            }
+        }
+
+        function drawSelectedRoute(index) {
+            routeFeatures.forEach(feature => { try { map.removeChild(feature); } catch (_) {} });
+            routeFeatures = [];
+            const candidate = routeCandidates[index];
+            if (!candidate || !candidate.route || candidate.route.length < 2) return;
+            const feature = new ymaps3.YMapFeature({ id: "route-ai-result-" + index,
+                geometry: { type: "LineString", coordinates: candidate.route },
+                style: { stroke: [{ color: index === 0 ? "#ff555f" : "#28c76f", width: 6 }] } });
+            routeFeatures.push(feature);
+            map.addChild(feature);
+            const lons = candidate.route.map(p => p[0]), lats = candidate.route.map(p => p[1]);
+            map.setLocation({ center: [(Math.min(...lons) + Math.max(...lons)) / 2, (Math.min(...lats) + Math.max(...lats)) / 2], zoom: 15, duration: 450 });
+            renderRouteOptions();
+            const actual = Number(candidate.actual_length_km);
+            const target = Number(candidate.target_length_km || document.getElementById("routeLength").value);
+            let msg = "Выбран вариант " + (index + 1) + ".\n";
+            if (Number.isFinite(actual)) msg += "Фактическая длина: " + actual.toFixed(2) + " км\nЦелевая длина: " + target.toFixed(2) + " км\n";
+            if (Number.isFinite(Number(candidate.score))) msg += "Оценка: " + Number(candidate.score).toFixed(2) + "\n";
+            msg += candidate.description || candidate.reason || "Маршрут построен по пешеходной сети.";
+            setStatus(msg);
+        }
+
+        function renderRouteOptions() {
+            const box = document.getElementById("routeOptions");
+            if (!routeCandidates.length) { box.style.display = "none"; box.innerHTML = ""; return; }
+            box.style.display = "block";
+            const cards = routeCandidates.map((candidate, index) => {
+                const title = candidate.title || (index === 0 ? "Вариант 1 — ближе к рисунку" : "Вариант 2 — более плавный");
+                const description = candidate.description || candidate.reason || (index === 0 ? "Приоритет — сходство с исходным контуром." : "Приоритет — меньше резких поворотов и повторных участков.");
+                const length = Number(candidate.actual_length_km);
+                const score = Number(candidate.score);
+                return `<button type="button" class="route-option ${index === selectedRouteIndex ? "active" : ""}" onclick="selectRouteOption(${index})">
+                    <span class="route-option-title">${escapeHtml(title)}</span>
+                    <span class="route-option-description">${escapeHtml(description)}</span>
+                    <span class="route-option-metrics">${Number.isFinite(length) ? `<span>${length.toFixed(2)} км</span>` : ""}${Number.isFinite(score) ? `<span>Оценка ${score.toFixed(1)}</span>` : ""}</span>
+                </button>`;
+            }).join("");
+            box.innerHTML = `<div class="route-options-heading">Выберите подходящий маршрут</div><div class="route-options-grid">${cards}</div>`;
+        }
+
+        function selectRouteOption(index) {
+            if (!Number.isInteger(index) || index < 0 || index >= routeCandidates.length) return;
+            selectedRouteIndex = index;
+            drawSelectedRoute(index);
         }
 
         async function buildRoute() {
@@ -604,17 +658,32 @@
                 const data = await res.json();
                 if (!res.ok) throw new Error(data.error || "Ошибка построения маршрута");
 
-                drawPoints(data.optimized_points || data.points, data.route, data.center || selectedLocation, data.size_m || 350);
+                removeOldFeatures();
+                const center = data.center || selectedLocation;
+                const sizeMeters = Number(data.size_m || 350);
+                drawContour(data.optimized_points || data.points || [], center, sizeMeters);
 
-                const actual = Number(data.actual_length_km), target = Number(data.target_length_km ?? length);
-                let msg = "✅ Маршрут построен!\nЖелаемая длина: " + target.toFixed(2) + " км\n";
-                if (Number.isFinite(actual)) msg += "Фактическая длина: " + actual.toFixed(2) + " км\nОтклонение: " + Math.abs(actual - target).toFixed(2) + " км\n";
-                msg += "\nОценка: " + Number(data.score).toFixed(2) + "\n" + (data.message || "");
-                setStatus(msg);
-
-                if (data.route && data.route.length) {
-                    const lons = data.route.map(p => p[0]), lats = data.route.map(p => p[1]);
-                    map.setLocation({ center: [(Math.min(...lons) + Math.max(...lons)) / 2, (Math.min(...lats) + Math.max(...lats)) / 2], zoom: 15, duration: 500 });
+                // Новый API может вернуть несколько вариантов в data.routes.
+                // Старый API с одним data.route тоже поддерживается.
+                routeCandidates = Array.isArray(data.routes) && data.routes.length
+                    ? data.routes
+                    : (data.route ? [{
+                        title: "Построенный маршрут",
+                        description: "Единственный вариант, возвращённый сервером. Для выбора из двух вариантов нужно обновить backend.",
+                        route: data.route,
+                        actual_length_km: data.actual_length_km,
+                        target_length_km: data.target_length_km ?? length,
+                        score: data.score
+                    }] : []);
+                selectedRouteIndex = 0;
+                renderRouteOptions();
+                if (routeCandidates.length) {
+                    drawSelectedRoute(0);
+                    if (routeCandidates.length === 1) {
+                        setStatus("Маршрут построен. Сейчас сервер вернул один вариант; после обновления optimizer.py появится выбор из двух.\n" + (data.message || ""));
+                    }
+                } else {
+                    setStatus("Контур загружен, но сервер не вернул маршрут.");
                 }
             } catch (error) {
                 setStatus("❌ Не удалось построить маршрут:\n" + error.message);
