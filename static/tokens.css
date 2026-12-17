@@ -1,0 +1,24 @@
+:root {
+    color-scheme: light;
+    --canvas: #f4f3ef;
+    --paper: #fffefa;
+    --ink: #22221f;
+    --muted: #585950;
+    --line: #dedcd4;
+    --strong-line: #888579;
+    --surface: #ebe9e2;
+    --field: #fcfbf8;
+    --accent: #fc4c02;
+    --action: #b53400;
+    --action-hover: #8e2900;
+    --accent-wash: #fff0e6;
+    --dark: #24241f;
+    --on-dark: #f8f4eb;
+    --on-dark-muted: #d6d1c5;
+    --success: #157649;
+    --map-contour: #2464b5;
+    --none: transparent;
+    --type: "Golos Text", system-ui, sans-serif;
+    --wordmark: "Barlow Condensed", var(--type);
+    --radius: 8px;
+}

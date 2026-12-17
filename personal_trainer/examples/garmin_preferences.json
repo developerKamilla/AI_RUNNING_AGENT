@@ -1,0 +1,9 @@
+{
+  "check_in": "okay",
+  "user_goal": "10k",
+  "available_time_min": 45,
+  "workout_templates": {
+    "recovery": {"distance_km": 3, "duration_min": 25},
+    "easy": {"distance_km": 5, "duration_min": 40}
+  }
+}

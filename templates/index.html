@@ -1,0 +1,815 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <title>Runform: тренировки и маршруты</title>
+    <meta name="description" content="Тренировки по данным восстановления, история Garmin и маршруты по контуру.">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Golos+Text:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="{{ url_for('static', filename='runform.css') }}">
+    {% if yandex_maps_api_key %}
+    <script src="https://api-maps.yandex.ru/v3/?apikey={{ yandex_maps_api_key | urlencode }}&lang=ru_RU" defer></script>
+    {% endif %}
+</head>
+<body class="run-app">
+    <a class="skip-link" href="#main">К содержанию</a>
+    <header class="app-header">
+        <div class="shell header-inner">
+            <a class="brand" href="{{ url_for('landing') }}" aria-label="Runform, главная">
+                <span class="brand-mark" aria-hidden="true"></span>RUN<span>FORM</span>
+            </a>
+            <nav class="tabs" aria-label="Разделы приложения">
+                <a class="tab active" data-tab="workout" href="#workout" aria-current="page"><svg class="tab-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M2 13h4l3-8 5 15 3-9h5"/></svg>Тренировка</a>
+                <a class="tab" data-tab="route" href="#route"><svg class="tab-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 18c-4-9 17-2 13-13 M5 18a2 2 0 1 0 .1 0 M18 5a2 2 0 1 0 .1 0"/></svg>Маршрут</a>
+                <a class="tab" data-tab="chat" href="#chat"><svg class="tab-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 4h18v13H9l-6 4z"/></svg>Тренер</a>
+                <a class="tab" data-tab="profile" href="#profile"><svg class="tab-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3a4 4 0 1 0 .01 0 M4 21c0-9 16-9 16 0"/></svg>Профиль</a>
+            </nav>
+        </div>
+    </header>
+
+    <main class="shell page" id="main">
+        <section class="tab-panel active" id="panel-workout" aria-labelledby="workoutTitle">
+            <div class="page-heading trail-hero">
+                <h1 id="workoutTitle">План пробежки</h1>
+                <p>Подберите нагрузку по данным восстановления и постройте маршрут на нужную дистанцию.</p>
+            </div>
+
+            <div class="workout-grid">
+                <form class="panel settings-panel" id="workoutForm">
+<h2>Garmin Connect</h2><label class="field"><span>Дата тренировки</span><input type="date" id="wDate" required></label>
+                    <button class="primary-action" type="submit" id="recommendButton">Получить рекомендацию</button>
+                </form>
+
+                <div class="training-results">
+                    <section class="panel recommendation-panel" aria-labelledby="recommendationTitle">
+                        <h2 id="recommendationTitle">Рекомендация</h2>
+                        <div id="workoutResult" aria-live="polite">
+                            <div class="empty-state">
+                                <p>Пока нет рекомендации</p>
+                                <span>Выберите дату и загрузите данные Garmin.</span>
+                            </div>
+                        </div>
+                    </section>
+                    <section class="panel activity-panel" id="activityPanel" aria-labelledby="activityTitle" hidden>
+                        <h2 id="activityTitle">Недавние пробежки</h2>
+                        <div id="activityList"></div>
+                    </section>
+                </div>
+            </div>
+        </section>
+
+        <section class="tab-panel" id="panel-route" aria-labelledby="routeTitle">
+            <div class="page-heading">
+                <h1 id="routeTitle">Маршрут по контуру</h1>
+                <p>Выберите точку старта на карте.</p>
+            </div>
+            <div class="route-grid">
+                <div class="route-settings-slot">
+                    <button class="sheet-trigger" type="button" aria-haspopup="dialog" id="openRouteSheet">Форма и дистанция</button>
+                    <dialog id="routeSheet" aria-label="Форма и дистанция"><button type="button" id="closeRouteSheet">Закрыть</button></dialog>
+                    <section class="panel route-settings">
+
+                    <p id="routeHandoff" class="handoff-note" hidden></p>
+                    <div class="address-search"><label class="field" for="addressInput">Город или адрес</label>
+                    <div class="controls">
+                        <input type="text" id="addressInput" placeholder="Например, Лужники" autocomplete="off">
+                        <button type="button" id="searchButton" class="secondary" onclick="searchAddress()">Найти</button>
+                    </div>
+                    </div><p class="hint" id="locationStatus" aria-live="polite">Коснитесь карты, чтобы выбрать старт.</p>
+                    <fieldset class="route-mode"><legend>Форма и дистанция</legend><label><input type="radio" name="routeMode" value="text" checked>Описание</label><label><input type="radio" name="routeMode" value="image">Изображение</label></fieldset>
+                    <label id="textMode" class="field"><span>Описание маршрута</span>
+                        <input type="text" id="routePrompt" maxlength="300" placeholder="Пробежка на 5–7 км в форме сердца">
+                    </label>
+                    <div id="imageMode" hidden>
+                    <label class="field"><span>Изображение с контуром</span>
+                        <input type="file" id="imageInput" accept="image/png,image/jpeg,image/webp,image/bmp">
+                    </label>
+                    <p class="hint">Лучше всего подходит тёмный контур на светлом фоне.</p>
+                    <label class="field"><span>Дистанция, км</span>
+                        <input type="number" id="routeLength" min="1" max="100" step="any" value="4">
+                    </label>
+                    </div>
+                    <label class="field"><span>Дата и время старта (МСК)</span><input type="datetime-local" id="routeDeparture"></label>
+                    <label class="field"><span>Запланированное время, мин</span><input type="number" id="routeDuration" min="1" max="1440" value="60"></label>
+                    <button type="button" class="primary-action" id="buildButton" onclick="buildRoute()" disabled>Построить маршрут</button>
+                </section>
+                </div>
+                <section class="panel route-map">
+                    <h2>Карта маршрута</h2>
+                    <div id="map">{% if not yandex_maps_api_key %}<p class="map-placeholder">Для карты нужен ключ Яндекс Карт. Маршрут можно построить по адресу.</p>{% endif %}</div>
+                    {% if yandex_maps_api_key %}
+                    <div class="legend" aria-label="Легенда карты">
+                        <span><i class="legend-line blue"></i>Контур</span>
+                        <span><i class="legend-line red"></i>Маршрут</span>
+                        <span><i class="legend-line green"></i>Старт</span>
+                    </div>
+                    {% endif %}
+                    <div id="status" aria-live="polite">Выберите место для старта.</div>
+                    <div id="routeOptions"></div>
+                    <div id="routeAccess" aria-live="polite"></div>
+                </section>
+            </div>
+        </section>
+
+        <section class="tab-panel" id="panel-chat" aria-labelledby="coachTitle">
+            <div class="page-heading">
+                <h1 id="coachTitle">Беговой тренер</h1>
+                <p>Обсудите нагрузку, последние тренировки и план пробежки.</p>
+            </div>
+            <div class="chat-layout">
+                <section class="panel">
+                    <div class="section-heading">
+                        <h2>Диалог</h2>
+                        <button type="button" class="secondary small" onclick="newChat()">Новый чат</button>
+                    </div>
+                    <div class="messages" id="messages" role="log" aria-live="polite" aria-label="Диалог с тренером">
+                        <div class="msg agent">Спросите, какая нагрузка вам подходит или стоит ли сегодня бежать интервалы.</div>
+                    </div>
+                    <form class="chat-input-row" id="chatForm">
+                        <input id="chatInput" aria-label="Сообщение тренеру" placeholder="Сообщение тренеру" autocomplete="off" required>
+                        <button type="submit">Отправить</button>
+                    </form>
+
+                </section>
+                <details class="panel memory-panel" id="memoryPanel">
+                    <summary>Память тренера</summary>
+                    <div id="memoryBody" aria-live="polite"><p class="hint">Загрузка профиля…</p></div>
+                    <div class="quick-buttons">
+                        <button class="ghost small" onclick="quick('Что ты обо мне знаешь?')">Что сохранено?</button>
+                        <button class="ghost small" onclick="quick('Забудь всё про меня')">Очистить память</button>
+                    </div>
+                </details>
+            </div>
+        </section>
+
+<section class="tab-panel" id="panel-profile"><div class="page-heading"><h1>Профиль</h1></div><form class="panel profile-form" id="userForm">
+                    <label class="field" for="userName">Имя профиля
+                        <input id="userName" type="text" autocomplete="off" maxlength="64">
+                    </label>
+                    <p class="hint">Профиль хранит историю диалога и последнюю рекомендацию.</p>
+                    <button class="secondary" type="submit">Сохранить профиль</button>
+                </form><p id="profileSaved" role="status"></p></section>
+    </main>
+
+    <footer class="shell footer"><span class="footer-brand">RUNFORM</span>
+        <div class="footer-links">
+            <a href="{{ url_for('landing') }}">Главная страница</a>
+            <a href="https://unsplash.com/photos/7Dqwq45QfYo" rel="noreferrer">Фото: Jadon Johnson / Unsplash</a>
+        </div>
+    </footer>
+    <script>
+        /* ============ USER / MEMORY ============ */
+        let currentUser;
+        let currentWorkoutProfile = null;
+        let pendingConfirmMessage = null;
+
+
+        function slug(value) {
+            return (value || "").trim().toLowerCase()
+                .replace(/[^a-z0-9_-]+/g, "-")
+                .replace(/^-+|-+$/g, "")
+                .slice(0, 64);
+        }
+
+        function guestId() {
+            let id = localStorage.getItem("routeai_guest");
+            if (!id) {
+                const bytes = crypto.getRandomValues(new Uint8Array(16));
+                id = "guest-" + Array.from(bytes, byte => byte.toString(16).padStart(2, "0")).join("");
+                localStorage.setItem("routeai_guest", id);
+            }
+            return id;
+        }
+
+        function loadUser() {
+            currentUser = localStorage.getItem("routeai_user") || guestId();
+            document.getElementById("userName").value = localStorage.getItem("routeai_name") || "";
+        }
+
+        function saveUser() {
+            const name = document.getElementById("userName").value.trim();
+            const id = slug(name) || guestId();
+            if (currentUser !== id) {
+                currentUser = id;
+                currentWorkoutProfile = null;
+                pendingConfirmMessage = null;
+                const messages = document.getElementById("messages");
+                messages.replaceChildren();
+                addMessage("agent", "Спросите о тренировке или сохранённом профиле.");
+                showWorkoutError("Получите рекомендацию для этого профиля.");
+                renderActivities([]);
+                document.getElementById("routeHandoff").hidden = true;
+            }
+            localStorage.setItem("routeai_user", id);
+            localStorage.setItem("routeai_name", name);
+            document.getElementById("profileSaved").textContent = "Профиль сохранён.";
+            refreshMemory();
+        }
+
+        /* ============ TABS ============ */
+        const tabs = [...document.querySelectorAll(".tab")];
+        for (const link of document.querySelectorAll(".tab, [data-open]")) {
+            link.addEventListener("click", event => {
+                event.preventDefault();
+                activateTab(link.dataset.tab || link.dataset.open);
+            });
+        }
+
+        function activateTab(name, updateHash = true) {
+            const active = tabs.find(tab => tab.dataset.tab === name) || tabs[0];
+            name = active.dataset.tab;
+            for (const tab of tabs) {
+                tab.classList.toggle("active", tab === active);
+                if (tab === active) tab.setAttribute("aria-current", "page");
+                else tab.removeAttribute("aria-current");
+            }
+            for (const panel of document.querySelectorAll(".tab-panel")) {
+                panel.classList.toggle("active", panel.id === "panel-" + name);
+            }
+            if (updateHash && location.hash !== "#" + name) {
+                history.pushState(null, "", "#" + name);
+                window.scrollTo(0, 0);
+            }
+            if (name === "route") initMapOnce();
+            if (name === "chat") refreshMemory();
+
+        }
+
+        window.addEventListener("hashchange", () => activateTab(location.hash.slice(1), false));
+
+        /* ============ YANDEX MAP ============ */
+        let map = null, mapInited = false;
+        let selectedLocation = null, locationMarker = null, contourFeature = null;
+        let routeFeatures = [], routeCandidates = [], selectedRouteIndex = 0;
+        const DEFAULT_CENTER = [37.6208, 55.7539];
+        const DEFAULT_ZOOM = 12;
+
+        function setStatus(m) { document.getElementById("status").textContent = m; }
+        function setLocationStatus(m) { document.getElementById("locationStatus").textContent = m; }
+        function updateBuildButton() { document.getElementById("buildButton").disabled = !selectedLocation; }
+
+        async function initMapOnce() {
+            if (mapInited) return;
+            mapInited = true;
+            await initMap();
+        }
+
+        async function initMap() {
+            try {
+                if (!window.ymaps3) {
+                    if (!document.getElementById("map").firstElementChild) {
+                        const message = document.createElement("p");
+                        message.className = "map-placeholder";
+                        message.textContent = "Карта недоступна. Выберите старт по адресу.";
+                        document.getElementById("map").append(message);
+                    }
+                    return;
+                }
+                await ymaps3.ready;
+                const { YMap, YMapDefaultSchemeLayer, YMapDefaultFeaturesLayer, YMapListener } = ymaps3;
+
+                map = new YMap(document.getElementById("map"), { location: { center: DEFAULT_CENTER, zoom: DEFAULT_ZOOM } });
+                map.addChild(new YMapDefaultSchemeLayer());
+                map.addChild(new YMapDefaultFeaturesLayer());
+
+                const listener = new YMapListener({
+                    layer: "any",
+                    onClick: (o, e) => { if (e && e.coordinates) selectLocation(e.coordinates[1], e.coordinates[0], "Место выбрано кликом по карте"); }
+                });
+                map.addChild(listener);
+                if (selectedLocation) selectLocation(selectedLocation.lat, selectedLocation.lon, "Старт выбран");
+                else setStatus("Карта загружена. Выберите место кликом или через поиск.");
+            } catch (error) {
+                console.error("Ошибка карты:", error);
+                setStatus("Карта недоступна. Выберите старт по адресу.");
+            }
+        }
+
+        function selectLocation(lat, lon, message) {
+            selectedLocation = { lat: Number(lat), lon: Number(lon) };
+            if (!Number.isFinite(selectedLocation.lat) || !Number.isFinite(selectedLocation.lon) ||
+                Math.abs(selectedLocation.lat) > 90 || Math.abs(selectedLocation.lon) > 180) {
+                selectedLocation = null; setLocationStatus("Некорректные координаты."); updateBuildButton(); return;
+            }
+            removeOldFeatures();
+            routeCandidates = [];
+            showAccess(null);
+            renderRouteOptions();
+            if (map) {
+                map.setLocation({ center: [selectedLocation.lon, selectedLocation.lat], zoom: 15, duration: 300 });
+                if (locationMarker) map.removeChild(locationMarker);
+                const marker = document.createElement("div");
+                marker.className = "map-pin";
+                locationMarker = new ymaps3.YMapMarker({ coordinates: [selectedLocation.lon, selectedLocation.lat] }, marker);
+                map.addChild(locationMarker);
+            }
+
+            setLocationStatus(message + "\nШирота: " + selectedLocation.lat.toFixed(6) + "\nДолгота: " + selectedLocation.lon.toFixed(6));
+            updateBuildButton();
+        }
+
+        async function searchAddress() {
+            const input = document.getElementById("addressInput");
+            const address = input.value.trim();
+            const btn = document.getElementById("searchButton");
+            if (!address) { setLocationStatus("Введите название города или адрес."); input.focus(); return; }
+            btn.disabled = true; btn.textContent = "Поиск…";
+            setLocationStatus("Ищем: " + address);
+            try {
+                const fd = new FormData(); fd.append("address", address);
+                const res = await fetch("/geocode", { method: "POST", body: fd });
+                const data = await res.json();
+                if (!res.ok) throw new Error(data.error || "Не удалось найти место");
+                selectLocation(data.lat, data.lon, "Найдено: " + data.display_name);
+            } catch (error) {
+                setLocationStatus("Ошибка: " + error.message);
+            } finally { btn.disabled = false; btn.textContent = "Найти"; }
+        }
+
+        function removeOldFeatures() {
+            if (!map) return;
+            if (contourFeature) { map.removeChild(contourFeature); contourFeature = null; }
+            routeFeatures.forEach(feature => { try { map.removeChild(feature); } catch (_) {} });
+            routeFeatures = [];
+        }
+
+        function normalizedToGeo(point, center, sizeMeters) {
+            const [x, y] = point;
+            const mLat = 111320, mLon = 111320 * Math.cos(center.lat * Math.PI / 180);
+            return [center.lon + (x - 0.5) * 2 * sizeMeters / mLon, center.lat + (0.5 - y) * 2 * sizeMeters / mLat];
+        }
+
+        function drawContour(points, center, sizeMeters) {
+            if (!map) return;
+            const contour = points.map(p => normalizedToGeo(p, center, sizeMeters));
+            if (contour.length >= 3) {
+                contour.push(contour[0]);
+                contourFeature = new ymaps3.YMapFeature({ id: "route-ai-contour",
+                    geometry: { type: "LineString", coordinates: contour },
+                    style: { stroke: [{ color: "#3489ff", width: 4, dash: [8, 6] }] } });
+                map.addChild(contourFeature);
+            }
+        }
+
+        function drawSelectedRoute(index) {
+            routeFeatures.forEach(feature => { try { map.removeChild(feature); } catch (_) {} });
+            routeFeatures = [];
+            const candidate = routeCandidates[index];
+            if (!candidate || !candidate.route || candidate.route.length < 2) return;
+            if (map) {
+                if (contourFeature) { map.removeChild(contourFeature); contourFeature = null; }
+                drawContour(candidate.points || [], selectedLocation, candidate.size_m);
+                const [lon, lat] = candidate.route[0];
+                if (locationMarker) locationMarker.update({coordinates: [lon, lat]});
+                setLocationStatus("Старт и финиш на пешеходной дороге: " + lat.toFixed(6) + ", " + lon.toFixed(6));
+                const feature = new ymaps3.YMapFeature({ id: "route-ai-result-" + index,
+                    geometry: { type: "LineString", coordinates: candidate.route },
+                    style: { stroke: [{ color: "#fc4c02", width: 6 }] } });
+                routeFeatures.push(feature);
+                map.addChild(feature);
+                const lons = candidate.route.map(p => p[0]), lats = candidate.route.map(p => p[1]);
+                map.setLocation({ center: [(Math.min(...lons) + Math.max(...lons)) / 2, (Math.min(...lats) + Math.max(...lats)) / 2], zoom: 15, duration: 450 });
+            }
+            renderRouteOptions();
+            const actual = candidate.actual_length_km ?? NaN;
+            const target = Number(candidate.target_length_km || document.getElementById("routeLength").value);
+            let msg = "Выбран вариант " + (index + 1) + ".\n";
+            if (Number.isFinite(actual)) msg += "Фактическая длина: " + actual.toFixed(2) + " км\nЦелевая длина: " + target.toFixed(2) + " км\n";
+            if (Number.isFinite(Number(candidate.score))) msg += "Оценка: " + Number(candidate.score).toFixed(2) + "\n";
+            msg += candidate.description || candidate.reason || "Маршрут построен по пешеходной сети.";
+            setStatus(msg);
+        }
+
+        function renderRouteOptions() {
+            const box = document.getElementById("routeOptions");
+            if (!routeCandidates.length) { box.style.display = "none"; box.innerHTML = ""; return; }
+            box.style.display = "block";
+            const cards = routeCandidates.map((candidate, index) => {
+                const title = candidate.title || (index === 0 ? "Вариант 1 — ближе к рисунку" : "Вариант 2 — более плавный");
+                const description = candidate.description || candidate.reason || (index === 0 ? "Приоритет — сходство с исходным контуром." : "Приоритет — меньше резких поворотов и повторных участков.");
+                const length = candidate.actual_length_km ?? NaN;
+                const score = candidate.score ?? NaN;
+                return `<button type="button" class="route-option ${index === selectedRouteIndex ? "active" : ""}" aria-pressed="${index === selectedRouteIndex}" onclick="selectRouteOption(${index})">
+                    <span class="route-option-title">${escapeHtml(title)}</span>
+                    <span class="route-option-description">${escapeHtml(description)}</span>
+                    <span class="route-option-metrics">${Number.isFinite(length) ? `<span>${length.toFixed(2)} км</span>` : ""}${Number.isFinite(score) ? `<span>Оценка ${score.toFixed(1)}</span>` : ""}</span>
+                </button>`;
+            }).join("");
+            box.innerHTML = `<div class="route-options-heading">Выберите подходящий маршрут</div><div class="route-options-grid">${cards}</div>`;
+        }
+
+        function selectRouteOption(index) {
+            if (!Number.isInteger(index) || index < 0 || index >= routeCandidates.length) return;
+            selectedRouteIndex = index;
+            drawSelectedRoute(index);
+            document.querySelector('#routeOptions [aria-pressed="true"]')?.focus({ preventScroll: true });
+        }
+
+        let accessOverlays = [];
+        function showAccess(report) {
+            for (const overlay of accessOverlays) map.removeChild(overlay);
+            accessOverlays = [];
+            if (map && report) {
+                for (const zone of report.zones || []) {
+                    const overlay = new ymaps3.YMapFeature({
+                        geometry: zone.geometry, style: {fill: "rgba(170,46,39,.24)"}
+                    });
+                    map.addChild(overlay);
+                    accessOverlays.push(overlay);
+                }
+            }
+            const box = document.getElementById("routeAccess");
+            box.replaceChildren();
+            if (!report) return;
+            const heading = document.createElement("h3");
+            heading.textContent = "Ограничения и источники";
+            box.append(heading);
+            for (const note of report.notes) {
+                const item = document.createElement("p");
+                item.textContent = note;
+                box.append(item);
+            }
+            for (const source of report.sources) {
+                const url = new URL(source.url);
+                if (url.protocol !== "https:" || !["luzhniki.ru", "www.luzhniki.ru", "katok.luzhniki.ru", "tennis.luzhniki.ru", "aqua.luzhniki.ru"].includes(url.hostname)) continue;
+                const item = document.createElement("p");
+                const link = document.createElement("a");
+                link.href = url.href;
+                link.target = "_blank";
+                link.rel = "noopener noreferrer";
+                link.textContent = source.title + " — " + source.section;
+                item.append(link);
+                if (source.summary) item.append(" — " + source.summary);
+                box.append(item);
+            }
+        }
+
+        async function buildRoute() {
+            if (!selectedLocation) { setStatus("Сначала выберите место."); return; }
+            const file = document.getElementById("imageMode").hidden ? null : document.getElementById("imageInput").files[0];
+            const prompt = document.getElementById("textMode").hidden ? "" : document.getElementById("routePrompt").value.trim();
+            if (!file && !prompt) { setStatus("Опишите маршрут или выберите изображение."); return; }
+            const length = Number(document.getElementById("routeLength").value);
+            if (!prompt && (!Number.isFinite(length) || length < 1 || length > 100)) { setStatus("Длина маршрута должна быть от 1 до 100 км."); return; }
+
+            const departure = document.getElementById("routeDeparture").value;
+            const duration = Number(document.getElementById("routeDuration").value);
+            if (!departure || !Number.isInteger(duration) || duration < 1 || duration > 1440) {
+                setStatus("Укажите дату, время и длительность маршрута.");
+                return;
+            }
+            removeOldFeatures();
+            routeCandidates = [];
+            renderRouteOptions();
+            showAccess(null);
+            const requestedStart = selectedLocation;
+            const btn = document.getElementById("buildButton");
+            if (routeSheet.open) routeSheet.close();
+            btn.disabled = true; btn.textContent = "Строим маршрут...";
+            setStatus(prompt ? "Разбираем запрос и строим маршрут..." :
+                "Извлекаем контур и ищем маршрут... Желаемая длина: " + length.toFixed(1) + " км.");
+            try {
+                const fd = new FormData();
+                if (prompt) fd.append("route_prompt", prompt);
+                else fd.append("image", file);
+                fd.append("lat", selectedLocation.lat);
+                fd.append("lon", selectedLocation.lon);
+                fd.append("target_length_km", length);
+                fd.append("departure", departure);
+                fd.append("duration", duration);
+                const res = await fetch("/upload", { method: "POST", body: fd });
+                const data = await res.json();
+                if (requestedStart !== selectedLocation) return;
+                showAccess(data.access);
+                if (!res.ok) throw new Error(data.error || "Ошибка построения маршрута");
+
+                removeOldFeatures();
+                // Новый API может вернуть несколько вариантов в data.routes.
+                // Старый API с одним data.route тоже поддерживается.
+                routeCandidates = Array.isArray(data.routes) && data.routes.length
+                    ? data.routes
+                    : (data.route ? [{
+                        title: "Построенный маршрут",
+                        description: "Маршрут по пешеходной сети.",
+                        route: data.route,
+                        actual_length_km: data.actual_length_km,
+                        target_length_km: data.target_length_km ?? length,
+                        score: data.score
+                    }] : []);
+                selectedRouteIndex = 0;
+                if (routeCandidates.length) {
+                    drawSelectedRoute(0);
+                } else {
+                    renderRouteOptions();
+                    setStatus("Контур загружен, но сервер не вернул маршрут.");
+                }
+            } catch (error) {
+                setStatus("Не удалось построить маршрут:\n" + error.message);
+            } finally { btn.disabled = !selectedLocation; btn.textContent = "Построить маршрут"; }
+        }
+
+        document.getElementById("addressInput").addEventListener("keydown", e => { if (e.key === "Enter") searchAddress(); });
+
+        /* ============ WORKOUT ============ */
+        const DEFAULT_TEMPLATES = {
+            recovery: { distance_km: 4, duration_min: 30 },
+            easy: { distance_km: 6, duration_min: 40, target_hr: [135, 150] },
+            long: { distance_km: 10, duration_min: 70 },
+            tempo: { distance_km: 7, duration_min: 45 },
+            interval: { distance_km: 6, duration_min: 45 }
+        };
+
+        const SIGNAL_LABELS = {
+            poor_sleep: "сон короче 6 часов",
+            low_hrv: "HRV ниже базового уровня",
+            high_resting_hr: "пульс в покое выше базового",
+            hard_workout_yesterday: "вчера была тяжёлая тренировка",
+            hard_workout_today: "сегодня уже была тяжёлая тренировка",
+            high_weekly_load: "объём за 7 дней выше привычного",
+            training_streak: "нагрузка несколько дней подряд",
+            low_source_readiness: "источник сообщил о низкой готовности",
+            tired: "пользователь отметил усталость",
+            sore_legs: "пользователь отметил, что болят ноги",
+            wants_easy: "пользователь хочет лёгкую нагрузку",
+            rest_requested: "пользователь выбрал отдых",
+            incomplete_data: "не хватает данных для оценки"
+        };
+
+        function localDate(date = new Date()) {
+            const local = new Date(date.valueOf() - date.getTimezoneOffset() * 60_000);
+            return local.toISOString().slice(0, 10);
+        }
+
+        async function recommendGarmin() {
+            const user = currentUser;
+            const box = document.getElementById("workoutResult");
+            box.innerHTML = '<div class="output"><span class="spinner"></span> Загружаем данные Garmin…</div>';
+
+            try {
+                const res = await fetch("/api/garmin", {
+                    method: "POST", headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                        user_id: user, date: document.getElementById("wDate").value,
+                        preferences: { workout_templates: DEFAULT_TEMPLATES }
+                    })
+                });
+                const data = await res.json();
+                if (user !== currentUser) return;
+                if (!res.ok) throw new Error(data.error || "Не удалось получить данные.");
+
+                await doRecommend(data.profile, "garmin");
+            } catch (error) {
+                if (user === currentUser) showWorkoutError("Garmin Connect: " + error.message);
+            }
+        }
+
+        function showWorkoutError(message) {
+            const output = document.createElement("p");
+            output.className = "output";
+            output.textContent = message;
+            document.getElementById("workoutResult").replaceChildren(output);
+        }
+
+        async function doRecommend(profile, source) {
+            const user = currentUser;
+            const box = document.getElementById("workoutResult");
+            box.innerHTML = '<div class="output"><span class="spinner"></span> Подбираем тренировку…</div>';
+            try {
+                const res = await fetch("/api/recommend", {
+                    method: "POST", headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                        user_id: source === "example" ? "example" : user, profile,
+                        use_qwen: true
+                    })
+                });
+                const data = await res.json();
+                if (user !== currentUser) return;
+                if (!res.ok) throw new Error(data.error || "Не удалось подобрать тренировку.");
+                if (source !== "example") currentWorkoutProfile = data.profile;
+                renderWorkout(data.workout, data.trace, source);
+                renderActivities(source === "garmin" ? data.profile.workouts : [], data.trace.features.weekly_running_km);
+                refreshMemory();
+            } catch (error) {
+                if (user === currentUser) showWorkoutError(error.message);
+            }
+        }
+
+        function renderWorkout(workout, trace, source) {
+            const box = document.getElementById("workoutResult");
+            const labels = { recovery: "Восстановительная пробежка", easy: "Лёгкая пробежка",
+                long: "Длительная пробежка", tempo: "Темповая пробежка", interval: "Интервалы", rest: "Отдых" };
+            const sources = { garmin: "Garmin Connect", manual: "Ручной ввод", example: "Демонстрационный профиль" };
+            const metrics = [
+                ["Дистанция", workout.distance_km, "км"],
+                ["Длительность", workout.duration_min, "мин"],
+                ["Целевой пульс", workout.target_hr, "уд/мин"],
+                ["Готовность", trace.readiness_score, "/ 100"]
+            ].map(([name, value, unit]) =>
+                `<div class="metric"><div class="k">${name}</div><div class="v">${escapeHtml(value ?? "—")}${value == null ? "" : ` <small>${unit}</small>`}</div></div>`
+            ).join("");
+            const signals = (trace.signals || []).map(signal =>
+                `<li>${escapeHtml(SIGNAL_LABELS[signal] || signal)}</li>`
+            ).join("");
+            box.innerHTML = `<div class="workout-card">
+                <p class="result-source">${sources[source]}${trace.selection === "qwen" ? " (Qwen)" : ""}</p>
+                <p class="type">${escapeHtml(labels[workout.workout_type] || workout.workout_type)}</p>
+                <div class="metric-grid">${metrics}</div>
+                <p class="reason">${escapeHtml(workout.reason || "")}</p>
+                ${signals ? `<details class="sources"><summary class="sources-title">Факторы выбора</summary><ul>${signals}</ul></details>` : ""}
+            </div>`;
+            appendRouteAction(box.firstElementChild, workout);
+        }
+
+        function renderActivities(workouts = [], weeklyKm) {
+            const panel = document.getElementById("activityPanel");
+            const runs = workouts.filter(run => run.running_km > 0)
+                .sort((left, right) => right.date.localeCompare(left.date)).slice(0, 5);
+            panel.hidden = !runs.length;
+            if (panel.hidden) return;
+
+            const km = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 2 });
+            const list = runs.map(run =>
+                `<li><time datetime="${escapeHtml(run.date)}">${escapeHtml(run.date.split("-").reverse().join("."))}</time><b>${km.format(run.running_km)} км</b></li>`
+            ).join("");
+            const summary = weeklyKm == null ? "" : `<p class="activity-summary">За последние 7 дней: ${km.format(weeklyKm)} км</p>`;
+            document.getElementById("activityList").innerHTML = `${summary}<ul class="activity-list">${list}</ul>`;
+        }
+
+        function appendRouteAction(container, workout) {
+            const distance = workout?.distance_km;
+            if (workout?.workout_type === "rest" || !Number.isFinite(distance) || distance < 1 || distance > 100) return;
+            const button = document.createElement("button");
+            button.type = "button";
+            button.className = "secondary route-action";
+            button.textContent = "Перенести дистанцию на карту";
+            button.addEventListener("click", () => {
+                selectRouteMode("image");
+                document.getElementById("routeLength").value = distance;
+                const note = document.getElementById("routeHandoff");
+                note.textContent = `Из рекомендации перенесено ${distance.toLocaleString("ru-RU")} км.`;
+                note.hidden = false;
+                activateTab("route");
+                if (mobileLayout.matches) document.getElementById("openRouteSheet").focus();
+                else document.getElementById("addressInput").focus({ preventScroll: true });
+            });
+            container.append(button);
+        }
+
+        /* ============ CHAT ============ */
+        function quick(text) { sendChat(text); }
+
+        function addMessage(role, text, sources, flags) {
+            const wrap = document.getElementById("messages");
+            const div = document.createElement("div");
+            div.className = "msg " + role;
+            if (flags) {
+                if (flags.refused) div.classList.add("refused");
+                if (flags.tool_error) div.classList.add("tool_error");
+            }
+            let html = escapeHtml(text);
+            if (sources && sources.length) {
+                html += '<div class="sources"><div class="sources-title">Источники</div>' +
+                    sources.map(s => '<div class="source-chip"><span class="src-type">' + escapeHtml(s.type) + '</span><div><span class="src-title">' + escapeHtml(s.title) + '</span>' + (s.detail ? ' — <span class="src-detail">' + escapeHtml(s.detail) + '</span>' : "") + "</div></div>").join("") +
+                    "</div>";
+            }
+            div.innerHTML = html;
+            if (flags?.workout) appendRouteAction(div, flags.workout);
+            wrap.appendChild(div);
+            wrap.scrollTop = wrap.scrollHeight;
+        }
+
+        function escapeHtml(text) {
+            const map = { "&": "&" + "amp;", "<": "&" + "lt;", ">": "&" + "gt;", '"': "&" + "quot;", "'": "&#" + "39;" };
+            return String(text).replace(/[&<>"']/g, function (c) { return map[c]; });
+        }
+
+        function addConfirmButton() {
+            const wrap = document.getElementById("messages");
+            const div = document.createElement("div");
+            div.className = "msg agent";
+            div.innerHTML = '<button class="danger small" onclick="confirmAction()">Подтвердить очистку памяти</button>';
+            wrap.appendChild(div);
+            wrap.scrollTop = wrap.scrollHeight;
+        }
+
+        async function sendChat(text, confirmed = false) {
+            text = (text || "").trim();
+            if (!text) return;
+            const user = currentUser;
+            if (!confirmed) addMessage("user", text);
+            else addMessage("user", "Подтверждаю действие.");
+            document.getElementById("chatInput").value = "";
+
+            try {
+                const res = await fetch("/api/chat", {
+                    method: "POST", headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                        user_id: user, message: text, confirmed,
+                        use_qwen: true,
+                        profile: currentWorkoutProfile
+                    })
+                });
+                const data = await res.json();
+                if (user !== currentUser) return;
+                if (!res.ok) { addMessage("agent", "Ошибка: " + (data.error || "агент недоступен"), null, { tool_error: true }); return; }
+
+                addMessage("agent", data.answer, data.sources, data);
+
+                if (data.needs_confirmation) { pendingConfirmMessage = text; addConfirmButton(); }
+                if (data.kind === "action_done") {
+                    currentWorkoutProfile = null;
+                    showWorkoutError("Получите новую рекомендацию для этого профиля.");
+                    renderActivities([]);
+                    document.getElementById("routeHandoff").hidden = true;
+                }
+                refreshMemory();
+            } catch (error) {
+                if (user === currentUser) addMessage("agent", "Ошибка соединения: " + error.message, null, { tool_error: true });
+            }
+        }
+
+        function confirmAction() { if (pendingConfirmMessage) { sendChat(pendingConfirmMessage, true); pendingConfirmMessage = null; } }
+
+        async function newChat() {
+            await fetch("/api/chat/new", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ user_id: currentUser }) });
+            document.getElementById("messages").innerHTML = '<div class="msg agent">Новый чат. Долговременная память сохранена — спросите «что ты обо мне знаешь?».</div>';
+            refreshMemory();
+        }
+
+        async function refreshMemory() {
+            const body = document.getElementById("memoryBody");
+            const user = currentUser;
+            try {
+                const res = await fetch("/api/memory?user_id=" + encodeURIComponent(user));
+                const data = await res.json();
+                if (user !== currentUser) return;
+                if (!res.ok) { body.innerHTML = '<div class="memory-item">' + escapeHtml(data.error || "нет доступа") + "</div>"; return; }
+
+                let html = "";
+                const p = data.profile;
+                if (p) {
+                    html += '<div class="memory-item"><b>Профиль:</b> сон ' + escapeHtml(p.sleep_hours ?? "—") + " ч, пульс покоя " + escapeHtml(p.resting_hr ?? "—") + ", цель " + escapeHtml(p.user_goal ?? "—") + "</div>";
+                } else {
+                    html += '<div class="memory-item">Профиль пока не сохранён.</div>';
+                }
+                if (data.last_recommendation) html += '<div class="memory-item"><b>Последняя тренировка:</b> ' + escapeHtml(data.last_recommendation.workout_type) + "</div>";
+                if (data.facts && data.facts.length) html += '<div class="memory-item"><b>Факты:</b> ' + data.facts.map(escapeHtml).join("; ") + "</div>";
+                html += '<div class="memory-item"><b>Сообщений в истории:</b> ' + (data.history ? data.history.length : 0) + "</div>";
+                body.innerHTML = html;
+            } catch (error) { if (user === currentUser) body.innerHTML = '<div class="memory-item">Ошибка памяти: ' + escapeHtml(error.message) + "</div>"; }
+        }
+
+        /* ============ ABOUT ============ */
+        let aboutLoaded = false;
+        /* ============ INIT ============ */
+        document.getElementById("routeLength").addEventListener("input", () => {
+            document.getElementById("routeHandoff").hidden = true;
+        });
+        document.getElementById("userForm").addEventListener("submit", event => {
+            event.preventDefault();
+            saveUser();
+        });
+        document.getElementById("workoutForm").addEventListener("submit", async event => {
+            event.preventDefault();
+            const button = document.getElementById("recommendButton");
+            button.disabled = true;
+            try {
+                await recommendGarmin();
+            } finally {
+                button.disabled = false;
+            }
+        });
+        document.getElementById("chatForm").addEventListener("submit", event => {
+            event.preventDefault();
+            sendChat(document.getElementById("chatInput").value);
+        });
+        const routeSheet = document.getElementById("routeSheet");
+        const routeSettings = document.querySelector(".route-settings");
+        const mobileLayout = matchMedia("(max-width: 760px)");
+        function placeRouteSettings() {
+            if (routeSheet.open) routeSheet.close();
+            const parent = mobileLayout.matches ? routeSheet : document.querySelector(".route-settings-slot");
+            parent.append(routeSettings);
+        }
+        mobileLayout.addEventListener("change", placeRouteSettings);
+        placeRouteSettings();
+        document.getElementById("openRouteSheet").onclick = () => routeSheet.showModal();
+        document.getElementById("closeRouteSheet").onclick = () => routeSheet.close();
+        function selectRouteMode(mode) {
+            document.querySelector('input[name="routeMode"][value="' + mode + '"]').checked = true;
+            document.getElementById("textMode").hidden = mode !== "text";
+            document.getElementById("imageMode").hidden = mode !== "image";
+        }
+        document.querySelector(".route-mode").addEventListener("change", event => selectRouteMode(event.target.value));
+        loadUser();
+        document.getElementById("routeDeparture").value = new Date().toLocaleString("sv-SE", {
+            timeZone: "Europe/Moscow", hour12: false
+        }).replace(" ", "T").slice(0, 16);
+
+        document.getElementById("wDate").value = localDate();
+        window.addEventListener("DOMContentLoaded", () => activateTab(location.hash.slice(1), false));
+    </script>
+</body>
+</html>
