@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <meta name="description" content="Runform подбирает нагрузку по данным восстановления и помогает построить маршрут пробежки.">
+    <title>Runform: планирование пробежки</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Golos+Text:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="{{ url_for('static', filename='runform.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='landing.css') }}">
+    <script>
+        // Keep links to app sections shared before the landing page moved to /.
+        if (["#workout", "#route", "#chat", "#about"].includes(location.hash)) {
+            location.replace({{ url_for('index') | tojson }} + location.search + location.hash);
+        }
+    </script>
+</head>
+<body class="landing">
+    <a class="skip-link" href="#main">К содержанию</a>
+    <header class="landing-header">
+        <div class="shell landing-nav">
+            <a class="brand" href="{{ url_for('landing') }}" aria-label="Runform, главная">
+                <span class="brand-mark" aria-hidden="true"></span>RUN<span>FORM</span>
+            </a>
+            <a class="landing-login" href="{{ url_for('index') }}">Открыть приложение</a>
+        </div>
+    </header>
+
+    <main id="main" class="shell">
+        <section class="landing-hero" aria-labelledby="landing-title">
+            <div class="landing-intro">
+                <h1 id="landing-title">Пробежка начинается с плана</h1>
+                <p>Подберите нагрузку по данным Garmin и проложите маршрут на дистанцию из рекомендации.</p>
+                <a class="button" href="{{ url_for('index') }}#workout">Составить план</a>
+            </div>
+            <figure class="landing-photo">
+                <img src="{{ url_for('static', filename='track.jpg') }}" width="1100" height="733" alt="Бегунья на стадионе вечером" fetchpriority="high">
+                <figcaption><a href="https://unsplash.com/photos/7Dqwq45QfYo" rel="noreferrer">Jadon Johnson, Unsplash</a></figcaption>
+            </figure>
+        </section>
+
+        <section class="landing-workflow" aria-labelledby="workflow-title">
+            <h2 id="workflow-title">От восстановления к маршруту</h2>
+            <ol>
+                <li>
+                    <div>
+                        <h3><a href="{{ url_for('index') }}#workout">Подберите нагрузку</a></h3>
+                        <p>Загрузите данные Garmin. Получите дистанцию, время и объяснение рекомендации.</p>
+                    </div>
+                </li>
+                <li>
+                    <div>
+                        <h3><a href="{{ url_for('index') }}#route">Проложите маршрут</a></h3>
+                        <p>Перенесите дистанцию из рекомендации, выберите старт и загрузите контур.</p>
+                    </div>
+                </li>
+                <li>
+                    <div>
+                        <h3><a href="{{ url_for('index') }}#chat">Обсудите план с тренером</a></h3>
+                        <p>Спросите про подходящую нагрузку или интервалы с учётом данных вашего профиля.</p>
+                    </div>
+                </li>
+            </ol>
+        </section>
+    </main>
+
+    <footer class="shell footer"><span class="footer-brand">Runform</span>
+        <a href="{{ url_for('index') }}#workout">К тренировке</a>
+    </footer>
+</body>
+</html>

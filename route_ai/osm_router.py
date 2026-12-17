@@ -133,7 +133,7 @@ def load_graph(center_lat, center_lon, dist=GRAPH_DIST):
     if os.path.exists(path):
         print(f"[OSM] Загружаем граф из кэша: {path}")
         try:
-            graph = ox.load_graphml(path)
+            graph = ox.load_graphml(path, edge_dtypes={"route_cost": float})
             if graph.number_of_nodes() < 2:
                 graph = None
         except Exception as error:
@@ -145,8 +145,8 @@ def load_graph(center_lat, center_lon, dist=GRAPH_DIST):
             graph = ox.graph_from_point((center_lat, center_lon), dist=dist, dist_type="bbox", network_type="walk", simplify=True, retain_all=True, truncate_by_edge=True)
         except Exception as error:
             raise ValueError("Не удалось загрузить пешеходную сеть. Попробуй другое место или повтори позже.") from error
-    graph = filter_walking_graph(graph)
-    ox.save_graphml(graph, path)
+        graph = filter_walking_graph(graph)
+        ox.save_graphml(graph, path)
     print(f"[OSM] Итоговый граф: {graph.number_of_nodes()} узлов, {graph.number_of_edges()} рёбер")
     return graph
 
@@ -181,7 +181,7 @@ def calculate_route_length(route_nodes, graph):
         lengths = [float(edge["length"]) for edge in data.values() if edge.get("length") is not None]
         if not lengths:
             raise ValueError("У дорожного участка отсутствует длина.")
-        total += min(lengths)
+        total += float(min(data.values(), key=lambda edge: edge["route_cost"])["length"])
     return total
 
 
@@ -201,9 +201,25 @@ def snap_points_to_nodes(geo_points, graph):
     return nodes, distances
 
 
-def build_segment(graph, start, end, label=""):
+def build_segment(graph, start, end, label="", guide=None):
+    weight = "route_cost"
+    if guide is not None:
+        (lon_a, lat_a), (lon_b, lat_b) = guide
+        meters_lon = 111320 * math.cos(math.radians(lat_a))
+        dx, dy = (lon_b - lon_a) * meters_lon, (lat_b - lat_a) * 111320
+        squared_length = dx * dx + dy * dy
+        nodes = graph.nodes
+
+        def weight(u, v, edges):
+            a, b = nodes[u], nodes[v]
+            x = ((a["x"] + b["x"]) / 2 - lon_a) * meters_lon
+            y = ((a["y"] + b["y"]) / 2 - lat_a) * 111320
+            position = min(1, max(0, (x * dx + y * dy) / squared_length)) if squared_length else 0
+            distance = math.hypot(x - position * dx, y - position * dy)
+            return min(edge["route_cost"] for edge in edges.values()) * (1 + min(distance / 55, 8))
+
     try:
-        path = nx.shortest_path(graph, start, end, weight="route_cost")
+        path = nx.shortest_path(graph, start, end, weight=weight)
     except (nx.NetworkXNoPath, nx.NodeNotFound) as error:
         raise ValueError("Не удалось соединить точки доступными пешеходными дорогами.") from error
     if not path:
@@ -229,15 +245,16 @@ def _build_closed_loop(layer_points, graph, center_lat, center_lon, size_m, laye
     geo = normalized_points_to_geo(layer_points, center_lat, center_lon, size_m)
     _check_points_inside_graph(geo, graph)
     nodes, _ = snap_points_to_nodes(geo, graph)
-    nodes = remove_consecutive_duplicates(nodes)
-    if len(nodes) > 1 and nodes[0] == nodes[-1]:
-        nodes.pop()
     if len(set(nodes)) < 3:
         raise ValueError(f"Слой {layer_index}: слишком мало уникальных дорожных узлов. Увеличь размер слоя.")
     route = []
-    pairs = list(zip(nodes, nodes[1:] + nodes[:1]))
-    for index, (start, end) in enumerate(pairs, 1):
-        segment = build_segment(graph, start, end, f"Слой {layer_index}, участок {index}/{len(pairs)}")
+    for i, start in enumerate(nodes):
+        j = (i + 1) % len(nodes)
+        end = nodes[j]
+        if start == end:
+            continue
+        segment = build_segment(graph, start, end, f"Слой {layer_index}, участок {i+1}/{len(nodes)}",
+                                guide=(geo[i], geo[j]))
         route.extend(segment if not route else segment[1:])
     route = remove_consecutive_duplicates(route)
     if route[-1] != route[0]:
@@ -309,7 +326,17 @@ def build_route(points, graph=None, center_lat=55.7539, center_lon=37.6208,
     length_m = calculate_route_length(combined, graph)
     if length_m <= 0:
         raise ValueError("Получена нулевая длина маршрута.")
-    coords = [[float(graph.nodes[n]["x"]), float(graph.nodes[n]["y"])] for n in combined]
+    coords = [[float(graph.nodes[first_node]["x"]), float(graph.nodes[first_node]["y"])]]
+    for u, v in zip(combined, combined[1:]):
+        edge = min(graph[u][v].values(), key=lambda item: item["route_cost"])
+        end = [float(graph.nodes[v]["x"]), float(graph.nodes[v]["y"])]
+        geometry = edge.get("geometry")
+        if geometry is not None:
+            line = list(geometry.coords)
+            if math.dist(coords[-1], line[0]) > math.dist(coords[-1], line[-1]):
+                line.reverse()
+            coords.extend([list(point) for point in line[1:-1]])
+        coords.append(end)
     print(f"[ROUTE] Построен маршрут из {len(loops)} слоёв; точек: {len(coords)}; длина: {length_m/1000:.2f} км")
     if return_length:
         return coords, length_m

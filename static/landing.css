@@ -1,0 +1,57 @@
+/* Hallmark · shape: split · genre: editorial · theme: brand · paper: #f4f3ef · accent: #fc4c02 · display: Golos Text · body: Golos Text · nav: wordmark and app link · signature: runner on the track beside the real plan action · states: default, hover, focus, active, reduced motion · axes: warm paper/bold sans/orange · posture: Stage · contrast: pass · v2.0.0 */
+/* Hallmark · pre-emit critique: P4 H5 E4 S4 R5 V4 · weakest: S, the feature sequence now follows the actual Garmin-to-route handoff. */
+/* Hallmark · dismissed 77 · The landing page presents the three existing actions in one sequence and omits filler sections. */
+.landing-header { border-bottom: 1px solid var(--line); background: var(--paper); }
+.landing-nav { display: flex; justify-content: space-between; align-items: center; gap: 16px; min-height: 64px; }
+.landing-login { text-underline-offset: 4px; font-size: 13px; font-weight: 600; padding-block: 12px; white-space: nowrap; }
+.landing a:focus-visible { outline: 2px solid var(--action); outline-offset: 4px; }
+.landing-login:active, .landing-workflow a:active { text-decoration-thickness: 2px; }
+.landing-login:hover, .landing-workflow a:hover, .landing .footer a:hover { color: var(--action); }
+.landing-hero { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: center; gap: 40px; min-height: calc(100svh - 64px); padding-block: 40px; border-bottom: 1px solid var(--line); }
+.landing-intro h1 { max-width: 12ch; font-size: clamp(40px, 5.8vw, 76px); text-wrap: balance; font-weight: 800; line-height: 1; letter-spacing: -.065em; }
+.landing-intro p { max-width: 46ch; margin-top: 20px; color: var(--muted); }
+.landing-intro .button { margin-top: 24px; padding-inline: 20px; min-height: 48px; font-size: 15px; }
+.landing-photo { margin: 0; min-width: 0; }
+.landing-photo img { display: block; width: 100%; height: auto; aspect-ratio: 1 / 1; object-fit: cover; object-position: 57% 32%; border-radius: var(--radius); background: var(--dark); }
+.landing-photo figcaption { margin-top: 8px; font-size: 12px; color: var(--muted); }
+.landing-photo figcaption a { text-underline-offset: 2px; }
+.landing-workflow { display: grid; grid-template-columns: minmax(0, .65fr) minmax(0, 1fr); gap: 40px; margin-block-start: 120px; padding-block-end: 120px; }
+.landing-workflow h2 { max-width: 19ch; font-size: 48px; text-wrap: balance; font-weight: 700; }
+.landing-workflow ol { list-style: none; counter-reset: workflow; padding: 0; margin: 0; }
+.landing-workflow li { display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: 16px; padding-block: 16px; border-top: 1px solid var(--line); counter-increment: workflow; }
+.landing-workflow li::before { content: counter(workflow); color: var(--action); font-size: 24px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.25; }
+.landing-workflow h3 { font-size: 18px; line-height: 1.25; font-weight: 700; }
+.landing-workflow h3 a { text-underline-offset: 4px; }
+.landing-workflow p { margin-top: 8px; color: var(--muted); }
+@media (max-width: 760px) {
+    .landing-hero, .landing-workflow { grid-template-columns: minmax(0, 1fr); gap: 24px; min-height: 0; padding-block: 28px; }
+    .landing-workflow { margin-block-start: 24px; }
+    .landing-intro h1 { max-width: 14ch; }
+    .landing-intro p { margin-top: 16px; }
+    .landing-intro .button { margin-top: 16px; }
+    .landing-photo img { aspect-ratio: 16 / 10; }
+    .landing-workflow h2 { font-size: 26px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+    .landing-intro > * { animation: landing-enter .48s ease-out both; }
+    .landing-intro > p { animation-delay: .07s; }
+    .landing-intro > .button { animation-delay: .14s; }
+    .landing-photo { animation: landing-enter .62s ease-out .05s both; }
+    @keyframes landing-enter {
+        from { transform: translateY(12px); opacity: 0; }
+        to { transform: translateY(0); opacity: 1; }
+    }
+}
+@media (prefers-reduced-motion: reduce) {
+    .landing-intro > *, .landing-photo { animation: none; }
+}
+
+@media(max-width:760px) {
+    .landing { --action: #175448; --accent:#397565; --canvas:#edf3ef; }
+    .landing-header { background:#eef5f1; }
+    .landing-hero { position:relative; isolation:isolate; min-height:70svh; padding:26px 22px; align-content:end; margin-top:8px; border:0; border-radius:24px; overflow:clip; color:white; background:linear-gradient(0deg,#102e34ee,transparent 90%),url("./alpine-lake.jpg") center/cover; }
+    .landing-intro h1 { font-family:var(--type); font-weight:550; letter-spacing:-.055em; }
+    .landing-intro p { color:#eff9f6; }
+    .landing-intro .button { background:#fafdf9; color:#183c39; border-radius:15px; }
+    .landing-photo { display:none; }
+}
