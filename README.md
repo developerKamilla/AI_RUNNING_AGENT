@@ -199,3 +199,15 @@ swiftc route_ai/luzhniki/ocr.swift -o /tmp/runform-luzhniki-ocr
 ```sh
 python -m unittest test_territory test_web_flow
 ```
+
+---
+
+## 11. Вклад участников
+
+Проект делали три участника; работа распределена примерно поровну, каждый вёл свои файлы.
+
+| Участник | Вклад | Основные файлы |
+|---|---|---|
+| **dhaft231** | Агент маршрутов: основа алгоритма построения маршрута по контуру (извлечение контура, граф OSM, оптимизация, геокодинг, клиент Qwen). Заложил основу сайта. | `route_ai/contour.py`, `route_ai/osm_router.py`, `route_ai/optimizer.py`, `route_ai/geocode.py`, `route_ai/yandex_ai.py`, `main.py` (основа), `templates/index.html` (основа) |
+| **Ser** | Соединил агента маршрутов и агента-тренера в единое приложение и диалогового ассистента; доработал основу обоих агентов; заложил основу сайта (эндпоинты и интеграция). | `route_ai/agent.py`, `route_ai/guardrails.py`, `route_ai/memory.py`, `main.py` (эндпоинты), `test_agent_flow.py` |
+| **MagicTraveller** | Агент-тренер: правила, Qwen, Garmin, тесты; доработка агента маршрутов; дизайн интерфейса. | `personal_trainer/training_agent/core.py`, `personal_trainer/training_agent/qwen.py`, `personal_trainer/training_agent/garmin.py`, `personal_trainer/tests/`, `static/runform.css`, `templates/index.html` (дизайн) |
