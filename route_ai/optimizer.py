@@ -15,7 +15,7 @@ DEFAULT_REFINEMENT_ATTEMPTS = 2
 DEFAULT_AI_ROUNDS = 1
 SCORE_SAMPLE_COUNT = 60
 CACHE_PRECISION = 4
-LENGTH_DEVIATION_WEIGHT = 1.0
+LENGTH_DEVIATION_WEIGHT = 0.12
 MIN_SCALE, MAX_SCALE = 0.6, 1.5
 MIN_SHIFT, MAX_SHIFT = -0.25, 0.25
 MIN_SIZE_FACTOR, MAX_SIZE_FACTOR = 0.5, 6.0
@@ -118,7 +118,8 @@ def calculate_score(target_layers, route, center_lat, center_lon, size_m, target
         route_samples = sample_line(route_line)
         a = np.mean([target_line.distance(p) for p in route_samples])
         b = np.mean([route_line.distance(p) for p in target_samples])
-        layer_scores.append((a+b)/2)
+        tail = np.percentile([target_line.distance(p) for p in route_samples], 90)
+        layer_scores.append((a+b)/2 + 0.5 * tail)
     if not layer_scores:
         return float("inf")
     # Сходство оценивается по среднему отклонению до всех контуров.
@@ -126,7 +127,7 @@ def calculate_score(target_layers, route, center_lat, center_lon, size_m, target
     actual_km = route_line.length/1000
     length_penalty = abs(actual_km-target_length_km)*1000*LENGTH_DEVIATION_WEIGHT
     turn_penalty = calculate_turn_penalty(route_local)*0.12
-    repeated_penalty = calculate_repeated_edge_penalty(route_local)*35
+    repeated_penalty = calculate_repeated_edge_penalty(route_local)*450
     return float(shape_score + length_penalty + turn_penalty + repeated_penalty)
 
 
@@ -221,7 +222,7 @@ def ask_critic(points, history, best, round_number, target_length_km):
 def optimize_route(points, center_lat, center_lon, attempts=DEFAULT_ATTEMPTS,
                    refinement_attempts=DEFAULT_REFINEMENT_ATTEMPTS,
                    size_m=SHAPE_HALF_SIZE_M, ai_rounds=DEFAULT_AI_ROUNDS,
-                   target_length_km=4.0):
+                   target_length_km=4.0, length_range=None, graph=None):
     if len(points)<3:
         raise ValueError("Нужно минимум 3 точки контура.")
     target_length_km=float(target_length_km)
@@ -231,7 +232,10 @@ def optimize_route(points, center_lat, center_lon, attempts=DEFAULT_ATTEMPTS,
     print("\n========== ОПТИМИЗАЦИЯ ==========")
     print(f"Целевая длина: {target_length_km:.2f} км; лимит построений: {MAX_ROUTE_BUILDS}")
     total_started=time.perf_counter()
-    graph_started=time.perf_counter(); graph=load_graph(center_lat,center_lon); graph_time=time.perf_counter()-graph_started
+    graph_started = time.perf_counter()
+    if graph is None:
+        graph = load_graph(center_lat, center_lon)
+    graph_time = time.perf_counter() - graph_started
     timing={"graph_loading":graph_time,"route_building":0.0,"scoring":0.0,"planner":0.0,"critic":0.0,"total":0.0}
     history=[]; evaluated=set(); route_build_count=0; cache_hits=0; ai_used=False; ai_call_count=0; ai_log=[]
     rng=random.Random(42)
@@ -240,20 +244,25 @@ def optimize_route(points, center_lat, center_lon, attempts=DEFAULT_ATTEMPTS,
         nonlocal route_build_count,cache_hits
         if route_build_count>=MAX_ROUTE_BUILDS:
             return None
-        key=parameters_cache_key(params)
+        params = (*params[:5], 1, (1.0,))
+        scale, angle, dx, dy, size_factor, layer_count, layer_scales = params
+        # Rotate and scale around a point on the outline. Its road node is
+        # the start and finish for every alternative at this location.
+        transformed = transform_points(points, scale, angle, 0, 0)
+        anchor_x, anchor_y = transformed[0]
+        transformed = [[.5 + (x - anchor_x), .5 + (y - anchor_y)] for x, y in transformed]
+        key = parameters_cache_key((scale, angle, size_factor))
         if key in evaluated:
-            cache_hits+=1; print(f"{label}: повтор параметров, пропуск"); return None
+            cache_hits += 1
+            return None
         evaluated.add(key)
-        scale,angle,dx,dy,size_factor,layer_count,layer_scales=params
-        transformed=transform_points(points,scale,angle,dx,dy)
-        if any(x<-.15 or x>1.15 or y<-.15 or y>1.15 for x,y in transformed):
-            print(f"{label}: контур вышел за допустимую область"); return None
         effective_size=size_m*size_factor
         layers=make_layers(transformed,layer_count,layer_scales)
+        route_build_count += 1
         try:
             started=time.perf_counter()
             route,length_m=build_route(transformed,graph=graph,center_lat=center_lat,center_lon=center_lon,size_m=effective_size,return_length=True,layers=layers)
-            elapsed=time.perf_counter()-started; timing["route_building"]+=elapsed; route_build_count+=1
+            elapsed=time.perf_counter()-started; timing["route_building"]+=elapsed
             actual=length_m/1000
             score_started=time.perf_counter()
             score=calculate_score(layers,route,center_lat,center_lon,effective_size,target_length_km)
@@ -264,7 +273,7 @@ def optimize_route(points, center_lat, center_lon, attempts=DEFAULT_ATTEMPTS,
             history.append(result)
             print(f"{label}: score={score:.2f}; length={actual:.2f} км; layers={layer_count}; size_factor={size_factor:.2f}; time={elapsed:.2f}с")
             return result
-        except Exception as error:
+        except ValueError as error:
             print(f"{label}: ошибка построения: {error}")
             return None
 
@@ -273,10 +282,17 @@ def optimize_route(points, center_lat, center_lon, attempts=DEFAULT_ATTEMPTS,
             print("Найден новый лучший вариант!"); return candidate
         return best
 
-    base=(1.0,0.0,0.0,0.0,1.0,1,(1.0,))
+    perimeter = LineString([*points, points[0]]).length * 2 * size_m
+    seed_factor = max(MIN_SIZE_FACTOR, min(MAX_SIZE_FACTOR, target_length_km * 850 / perimeter))
+    base=(1.0,0.0,0.0,0.0,seed_factor,1,(1.0,))
     original=evaluate(base,"Исходный маршрут")
     if original is None:
-        raise ValueError("Не удалось построить исходный маршрут.")
+        for angle, dx, dy, factor in ((30, 0, 0, 1), (-30, 0, 0, 1), (0, .08, 0, .8), (0, -.08, 0, .8)):
+            original = evaluate((1.0, angle, dx, dy, seed_factor * factor, 1, (1.0,)), "Соседний вариант контура")
+            if original is not None:
+                break
+        else:
+            raise ValueError("Не удалось соединить точки контура пешеходными дорожками. Выберите другой старт.")
     best=original; original_score=original["score"]
 
     print("\n========== AI-ПЛАНИРОВЩИК ==========")
@@ -298,8 +314,8 @@ def optimize_route(points, center_lat, center_lon, attempts=DEFAULT_ATTEMPTS,
     candidates=[]
     for factor in [predicted,current_factor+(predicted-current_factor)*0.55,current_factor*1.25,current_factor*1.5]:
         candidates.append((best["scale"],best["angle"],best["dx"],best["dy"],max(MIN_SIZE_FACTOR,min(MAX_SIZE_FACTOR,factor)),best["layer_count"],tuple(best["layer_scales"])))
-    for count,scales in [(2,(1.0,0.55)),(3,(1.0,0.68,0.36))]:
-        candidates.append((best["scale"],best["angle"],best["dx"],best["dy"],best["size_factor"],count,scales))
+    for angle in (-30, 30):
+        candidates.append((1.0, angle, 0.0, 0.0, seed_factor, 1, (1.0,)))
     for i,params in enumerate(candidates,1):
         if route_build_count>=MAX_ROUTE_BUILDS: break
         best=update(evaluate(params,f"Поиск длины {i}"),best)
@@ -325,6 +341,18 @@ def optimize_route(points, center_lat, center_lon, attempts=DEFAULT_ATTEMPTS,
             print("[AI] Ошибка критика:",error)
         finally:
             timing["critic"]+=time.perf_counter()-started
+
+    if length_range is not None:
+        low, high = length_range
+        history = [item for item in history if low <= item["actual_length_km"] <= high]
+        if not history:
+            raise ValueError(f"Не найден маршрут от {low:g} до {high:g} км. Выберите другой старт или измените дистанцию.")
+        best = min(history, key=lambda item: item["score"])
+
+    if length_range is None:
+        near_target = [item for item in history if item["length_difference_km"] <= target_length_km * .15]
+        if near_target:
+            best = min(near_target, key=lambda item: item["score"])
 
     improvement=original_score-best["score"]
     improvement_percent=improvement/original_score*100 if original_score>0 else 0.0
@@ -365,6 +393,8 @@ def optimize_route(points, center_lat, center_lon, attempts=DEFAULT_ATTEMPTS,
             "description": description,
             "kind": kind,
             "route": item["route"],
+            "points": item["points"],
+            "size_m": item["effective_size_m"],
             "actual_length_km": item["actual_length_km"],
             "target_length_km": item["target_length_km"],
             "score": item["score"],

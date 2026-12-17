@@ -3,7 +3,7 @@ import cv2
 import numpy as np
 
 
-def extract_control_points(image_path, point_count=12):
+def extract_control_points(image_path, point_count=24):
     """
     Извлекает равномерно распределённые контрольные точки
     из самого большого контура изображения.
@@ -119,14 +119,59 @@ def extract_control_points(image_path, point_count=12):
 
         selected.append(point)
 
-    height, width = image.shape[:2]
+    return normalize_outline(selected)
 
-    result = [
-        [
-            round(float(x / width), 5),
-            round(float(y / height), 5)
-        ]
-        for x, y in selected
-    ]
 
-    return result
+def normalize_outline(points):
+    coordinates = np.asarray(points, dtype=float)
+    low, high = coordinates.min(axis=0), coordinates.max(axis=0)
+    span = float(max(high - low))
+    if span <= 0:
+        raise ValueError("У контура нет различимой формы.")
+    return (.5 + .8 * (coordinates - (high + low) / 2) / span).tolist()
+
+
+def text_route_points(prompt):
+    from route_ai.yandex_ai import ask_qwen_json
+
+    from shapely.geometry import Polygon
+
+    system = (
+        'Преобразуй форму из запроса в один узнаваемый замкнутый силуэт для GPS-рисунка. '
+        'Верни строго объект по примеру {"points":[[50,8],[92,85],[8,85]],"min_km":5,"max_km":7}. '
+        'Это пример формата: координаты запрошенной фигуры придумай заново. points — массив '
+        'из 3–32 числовых пар [x,y] от 0 до 100 в порядке обхода, y направлена вниз. '
+        'У звезды чередуй наружные и внутренние вершины. Сложные объекты упрости до одного '
+        'наружного контура. Не повторяй первую точку в конце. При отсутствии формы points=null. '
+        'При отсутствии дистанции min_km=max_km=null. Одну дистанцию запиши в оба поля.'
+    )
+    for correction in ("", " Проверь, что points — массив пар чисел и силуэт не пересекает сам себя."):
+        try:
+            intent = ask_qwen_json(system + correction, prompt)
+        except Exception as error:
+            raise ValueError("Не удалось разобрать запрос через Qwen. Повторите или загрузите изображение.") from error
+
+        points = intent.get("points")
+        if "points" in intent and points is None:
+            raise ValueError("Укажите форму, которую можно нарисовать одним замкнутым контуром.")
+        if not isinstance(points, list) or not 3 <= len(points) <= 32 or any(
+            not isinstance(point, list) or len(point) != 2
+            or any(type(value) not in (float, int) or not 0 <= value <= 100 for value in point)
+            for point in points
+        ):
+            continue
+        outline = [point for i, point in enumerate(points) if point != points[i - 1]]
+        polygon = Polygon(outline) if len(outline) >= 3 else None
+        if polygon is not None and polygon.is_valid and polygon.area > 0:
+            break
+    else:
+        raise ValueError("Не удалось получить замкнутый силуэт. Уточните описание формы.")
+
+    points = normalize_outline(outline)
+    low, high = intent.get("min_km"), intent.get("max_km")
+    if any(type(value) not in (float, int) for value in (low, high)) or not 1 <= low <= high <= 100:
+        raise ValueError("Укажите дистанцию или диапазон от 1 до 100 км.")
+    # Для одной целевой дистанции допускаем обычное отклонение поиска в 10%.
+    if low == high:
+        return points, (max(1, low * .9), min(100, high * 1.1))
+    return points, (low, high)

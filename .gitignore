@@ -44,3 +44,9 @@ cache/
 # OS files
 .DS_Store
 Thumbs.db
+
+# Local profiles created by the workout and chat interfaces
+memory/*.json
+
+# Locally generated corpus of official source texts
+route_ai/luzhniki/page_index.local.json

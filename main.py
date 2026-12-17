@@ -7,8 +7,9 @@ from flask import Flask, render_template, request, jsonify
 from werkzeug.utils import secure_filename
 from dotenv import load_dotenv
 
-from route_ai.contour import extract_control_points
+from route_ai.contour import extract_control_points, text_route_points
 from route_ai.optimizer import optimize_route
+from route_ai.territory import build_checked_route
 from route_ai.osm_router import SHAPE_HALF_SIZE_M
 from route_ai.geocode import geocode_address
 from route_ai import agent as agent_module
@@ -68,12 +69,18 @@ def build_profile(payload):
     return profile
 
 
-@app.route("/")
+@app.route("/app")
 def index():
     return render_template(
         "index.html",
         yandex_maps_api_key=os.getenv("YANDEX_MAPS_API_KEY")
     )
+
+
+@app.route("/landing")
+@app.route("/")
+def landing():
+    return render_template("landing.html")
 
 
 @app.route("/preview")
@@ -112,22 +119,12 @@ def upload():
     filepath = None
 
     try:
-        if "image" not in request.files:
-            return jsonify({
-                "error": "Изображение не было передано."
-            }), 400
-
-        file = request.files["image"]
-
-        if file.filename == "":
-            return jsonify({
-                "error": "Выберите изображение."
-            }), 400
-
-        if not allowed_file(file.filename):
-            return jsonify({
-                "error": "Поддерживаются только PNG, JPG, JPEG и BMP."
-            }), 400
+        prompt = request.form.get("route_prompt", "").strip()
+        file = request.files.get("image")
+        if len(prompt) > 300:
+            raise ValueError("Сократите запрос до 300 символов.")
+        if not prompt and (not file or not allowed_file(file.filename)):
+            raise ValueError("Загрузите PNG, JPG, JPEG или BMP либо опишите маршрут.")
 
         lat = parse_coordinates(request.form.get("lat"))
         lon = parse_coordinates(request.form.get("lon"))
@@ -150,30 +147,38 @@ def upload():
                 "Длина маршрута должна быть от 1 до 100 км."
             )
 
-        extension = secure_filename(file.filename).rsplit(".", 1)[1].lower()
-        filename = f"{uuid.uuid4().hex}.{extension}"
-
-        filepath = os.path.join(
-            app.config["UPLOAD_FOLDER"],
-            filename
-        )
-
-        file.save(filepath)
-
-        print("[UPLOAD] Извлечение контура...")
-        points = extract_control_points(filepath)
+        length_range = None
+        if prompt:
+            points, length_range = text_route_points(prompt)
+            target_length_km = sum(length_range) / 2
+        else:
+            extension = secure_filename(file.filename).rsplit(".", 1)[1].lower()
+            filepath = os.path.join(app.config["UPLOAD_FOLDER"], f"{uuid.uuid4().hex}.{extension}")
+            file.save(filepath)
+            points = extract_control_points(filepath)
 
         print(
             f"[UPLOAD] Запуск оптимизации. "
             f"Целевая длина: {target_length_km} км"
         )
 
-        result = optimize_route(
-            points,
-            center_lat=lat,
-            center_lon=lon,
-            target_length_km=target_length_km
-        )
+        departure = request.form.get("departure")
+        access = None
+        if departure:
+            result, access = build_checked_route(
+                points, lat, lon, target_length_km, length_range, departure,
+                int(request.form.get("duration", "60")),
+            )
+            if result is None:
+                return jsonify(error="Подходящий обход не найден.", access=access), 422
+        else:
+            result = optimize_route(
+                points,
+                center_lat=lat,
+                center_lon=lon,
+                target_length_km=target_length_km,
+                length_range=length_range,
+            )
 
         actual_length_km = result.get("actual_length_km")
 
@@ -194,7 +199,9 @@ def upload():
 
             "target_length_km": target_length_km,
             "actual_length_km": actual_length_km,
+            "length_range": length_range,
 
+            "access": access,
             "ai_used": result.get("ai_used", False),
             "ai_log": result.get("ai_log", []),
             "improvement_percent": result.get(

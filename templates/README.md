@@ -12,5 +12,4 @@
 Рендерятся Flask-ом на маршрутах `/` и `/preview` с переменной
 `yandex_maps_api_key`.
 
-Анимированный фон подключается из `../static/pipeline-bg.js` (Flask отдаёт его
-как `/static/pipeline-bg.js`).
+Стили интерфейса находятся в `../static/runform.css`. Фото беговой дорожки — [Jadon Johnson, Unsplash](https://unsplash.com/photos/7Dqwq45QfYo).
